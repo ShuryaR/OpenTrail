@@ -41,4 +41,10 @@ class CheckInStateTest {
         assertEquals(CheckInPhase.DONE, done.phase)
         assertEquals(CheckInState(), done.dismissed())
     }
+
+    @Test fun blockedPermissionOffersSettingsAndDismissClearsIt() {
+        val s = CheckInState().failed("Location is blocked", needsSettings = true)
+        assertTrue(s.needsSettings); assertFalse(s.dismissed().needsSettings)
+        assertFalse(CheckInState().failed("x").needsSettings)
+    }
 }

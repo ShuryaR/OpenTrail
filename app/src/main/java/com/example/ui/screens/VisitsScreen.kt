@@ -24,6 +24,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +47,20 @@ fun VisitsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var skippedNote by remember { mutableStateOf<String?>(null) }
+    var skippedNote by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // The route is opened here, in the current Activity, once the view model has it ready.
+    LaunchedEffect(state.route) {
+        val link = state.route ?: return@LaunchedEffect
+        skippedNote = if (link.skipped > 0) "Using ${link.used} of ${link.used + link.skipped} stops, the nearest ones." else null
+        if (link.url.isNotBlank()) {
+            val opened = runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.isSuccess
+            if (!opened) skippedNote = "No maps app or browser could open the route."
+        }
+        viewModel.routeShown()
+    }
 
     Scaffold(
         topBar = {
@@ -85,19 +100,18 @@ fun VisitsScreen(
             }
             skippedNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Button(
-                onClick = {
-                    viewModel.planRoute { link ->
-                        skippedNote = if (link.skipped > 0) "Using ${link.used} of ${link.used + link.skipped} stops: Maps allows at most ${link.used}." else null
-                        if (link.url.isNotBlank()) {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }
-                        }
-                    }
-                },
-                enabled = state.selected.isNotEmpty(),
+                onClick = { viewModel.planRoute() },
+                enabled = state.canPlan(),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("visits_plan_route")
-            ) { Text(if (state.selected.isEmpty()) "Plan route" else "Plan route (${state.selected.size})") }
+            ) {
+                Text(
+                    when {
+                        state.planning -> "Finding your position…"
+                        state.selected.isEmpty() -> "Plan route"
+                        else -> "Plan route (${state.selected.size})"
+                    }
+                )
+            }
         }
     }
 }

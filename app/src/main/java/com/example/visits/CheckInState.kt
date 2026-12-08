@@ -6,7 +6,9 @@ enum class CheckInPhase { IDLE, LOCATING, CONFIRM, SAVING, DONE }
 data class CheckInState(
     val phase: CheckInPhase = CheckInPhase.IDLE,
     val draft: VisitDraft? = null,
-    val message: String? = null
+    val message: String? = null,
+    /** Permission was refused for good: only the system settings can turn it on. */
+    val needsSettings: Boolean = false
 ) {
     fun canSave(): Boolean = phase == CheckInPhase.CONFIRM && draft != null
 
@@ -21,7 +23,8 @@ data class CheckInState(
     fun saved() = copy(phase = CheckInPhase.DONE, message = null)
 
     /** Back to the form with the fix and note kept, so Retry never asks for the location again. */
-    fun failed(message: String) = copy(phase = if (draft != null) CheckInPhase.CONFIRM else CheckInPhase.IDLE, message = message)
+    fun failed(message: String, needsSettings: Boolean = false) =
+        copy(phase = if (draft != null) CheckInPhase.CONFIRM else CheckInPhase.IDLE, message = message, needsSettings = needsSettings)
 
     fun dismissed() = CheckInState()
 }

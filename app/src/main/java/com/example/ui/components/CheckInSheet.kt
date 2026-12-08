@@ -31,7 +31,12 @@ fun CheckInSheet(
     onDismiss: () -> Unit
 ) {
     if (state.phase == CheckInPhase.IDLE && state.message == null) return
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val saving = state.phase == CheckInPhase.SAVING
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
+        confirmValueChange = { !saving } // a save already on its way is not abandoned by a swipe
+    )
+    val context = androidx.compose.ui.platform.LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -45,7 +50,8 @@ fun CheckInSheet(
                         String.format(Locale.US, "%.5f, %.5f", draft.latitude, draft.longitude),
                         style = MaterialTheme.typography.bodyLarge
                     )
-                    val acc = String.format(Locale.US, "Accurate to about %.0f m", draft.accuracyM)
+                    val acc = if (draft.accuracyM >= com.example.visits.UNKNOWN_ACCURACY_M) "Accuracy unknown"
+                    else String.format(Locale.US, "Accurate to about %.0f m", draft.accuracyM)
                     Text(
                         if (accuracyWarning(draft.accuracyM)) "$acc. That is rough; move outside for a better fix, or save anyway." else acc,
                         color = if (accuracyWarning(draft.accuracyM)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -58,6 +64,21 @@ fun CheckInSheet(
                 }
             }
             state.message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("checkin_message")) }
+            if (state.needsSettings) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.fromParts("package", context.packageName, null)
+                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("checkin_open_settings")
+                ) { Text("Open settings") }
+            }
             Button(
                 onClick = onSave, enabled = state.canSave(),
                 modifier = Modifier.fillMaxWidth().testTag("checkin_save")

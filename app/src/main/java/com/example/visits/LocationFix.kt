@@ -32,16 +32,27 @@ suspend fun currentFix(context: Context, timeoutMs: Long = 20_000): FixResult {
     val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return FixResult.LocationOff
     val gps = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
     val network = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
-    if (!gps && !network) return FixResult.LocationOff
+    val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val providers = usableProviders(gps, network, hasFine, Build.VERSION.SDK_INT)
+    if (providers.isEmpty()) return FixResult.LocationOff
 
-    val location: Location? = if (gps && network) {
-        withTimeoutOrNull(timeoutMs * 6 / 10) { singleUpdate(context, lm, LocationManager.GPS_PROVIDER) }
-            ?: withTimeoutOrNull(timeoutMs * 4 / 10) { singleUpdate(context, lm, LocationManager.NETWORK_PROVIDER) }
-    } else {
-        withTimeoutOrNull(timeoutMs) { singleUpdate(context, lm, if (gps) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER) }
+    var location: Location? = null
+    for ((i, provider) in providers.withIndex()) {
+        val share = if (providers.size == 1) timeoutMs else if (i == 0) timeoutMs * 6 / 10 else timeoutMs * 4 / 10
+        location = withTimeoutOrNull(share) {
+            try {
+                singleUpdate(context, lm, provider)
+            } catch (e: SecurityException) {
+                null // permission taken away between the check and the request
+            } catch (e: IllegalArgumentException) {
+                null // this phone has no such provider
+            }
+        }
+        if (location != null) break
     }
-    return location?.let { FixResult.Ok(VisitDraft(it.latitude, it.longitude, if (it.hasAccuracy()) it.accuracy else 0f)) }
-        ?: FixResult.Timeout
+    return location?.let {
+        FixResult.Ok(VisitDraft(it.latitude, it.longitude, if (it.hasAccuracy()) it.accuracy else UNKNOWN_ACCURACY_M))
+    } ?: FixResult.Timeout
 }
 
 @SuppressLint("MissingPermission")

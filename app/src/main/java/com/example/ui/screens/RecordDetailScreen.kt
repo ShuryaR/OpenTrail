@@ -88,7 +88,15 @@ fun RecordDetailScreen(
     val locationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) { granted ->
-        if (granted.values.any { it }) viewModel.startCheckIn(context) else viewModel.checkInPermissionDenied()
+        if (granted.values.any { it }) viewModel.startCheckIn(context)
+        else {
+            // After the system dialog, "no rationale" means the agent chose "don't ask again": only Settings can help.
+            val activity = context as? android.app.Activity
+            val blocked = activity != null && listOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ).none { androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
+            viewModel.checkInPermissionDenied(blockedForGood = blocked)
+        }
     }
     fun checkIn() {
         if (com.example.visits.hasLocationPermission(context)) viewModel.startCheckIn(context)
@@ -294,7 +302,7 @@ fun RecordDetailScreen(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 runCatching {
                                     context.startActivity(
-                                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(visit.mapsLink))
+                                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(com.example.visits.mapsLink(visit.latitude, visit.longitude)))
                                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                                     )
                                 }

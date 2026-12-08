@@ -35,15 +35,18 @@ class VisitsViewModel(private val repository: CrmRepository, private val appCont
 
     fun toggle(name: String) = _state.update { it.toggle(name) }
 
-    /** The Maps route for the picked visits, starting from where the agent is now when permission allows. */
-    fun planRoute(onReady: (RouteLink) -> Unit) {
+    /** Works out the Maps route for the picked visits; the screen opens it when [VisitsState.route] appears. */
+    fun planRoute() {
+        if (!_state.value.canPlan()) return
         val picked = _state.value.selectedVisits()
-        if (picked.isEmpty()) return
+        _state.update { it.beginPlanning() }
         viewModelScope.launch {
             val fix = if (hasLocationPermission(appContext)) (currentFix(appContext, 8_000) as? FixResult.Ok)?.draft else null
-            onReady(routeUrl(picked, fix?.latitude, fix?.longitude))
+            _state.update { it.routeReady(routeUrl(picked, fix?.latitude, fix?.longitude)) }
         }
     }
+
+    fun routeShown() = _state.update { it.routeShown() }
 
     class Factory(private val repository: CrmRepository, private val appContext: Context) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

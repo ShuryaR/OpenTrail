@@ -71,4 +71,15 @@ class VisitMathTest {
     @Test fun accuracyOver100MetresWarns() {
         assertTrue(accuracyWarning(150f)); assertFalse(accuracyWarning(30f))
     }
+
+    @Test fun gpsNeedsFinePermissionBeforeAndroid12() {
+        assertEquals(listOf("network"), com.example.visits.usableProviders(true, true, hasFine = false, sdk = 30))
+        assertEquals(listOf("gps", "network"), com.example.visits.usableProviders(true, true, hasFine = true, sdk = 30))
+        assertEquals(listOf("gps", "network"), com.example.visits.usableProviders(true, true, hasFine = false, sdk = 31))
+        assertEquals(emptyList<String>(), com.example.visits.usableProviders(false, false, hasFine = true, sdk = 30))
+    }
+
+    @Test fun unknownAccuracyIsTreatedAsPoor() {
+        assertTrue(accuracyWarning(com.example.visits.UNKNOWN_ACCURACY_M))
+    }
 }

@@ -12,9 +12,13 @@ class VisitRepositoryTest {
         assertEquals("1970-01-01 05:30:00", CrmRepository.formatVisitTime(0L, TimeZone.getTimeZone("Asia/Kolkata")))
     }
 
-    @Test fun missingOrForbiddenDoctypeSaysVisitsAreNotSetUp() {
-        assertEquals("Visits are not set up in the CRM yet.", CrmRepository.visitErrorText(403, "Not permitted"))
+    @Test fun missingDoctypeSaysVisitsAreNotSetUp() {
         assertEquals("Visits are not set up in the CRM yet.", CrmRepository.visitErrorText(404, "Not found"))
+    }
+
+    @Test fun forbiddenMayBeAnExpiredSessionSoItSaysToSignInAgain() {
+        val text = CrmRepository.visitErrorText(403, "Not permitted")
+        assertTrue(text.contains("sign in", ignoreCase = true)); assertTrue(text.contains("Not permitted"))
     }
 
     @Test fun otherFailuresKeepTheirDetail() {

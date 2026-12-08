@@ -1407,7 +1407,12 @@ class CrmRepository(
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = zone }.format(Date(ms))
 
         internal fun visitErrorText(code: Int, detail: String): String =
-            if (code == 403 || code == 404) "Visits are not set up in the CRM yet." else "Could not save the visit ($detail)."
+            when (code) {
+                404 -> "Visits are not set up in the CRM yet."
+                // A 403 is also what an expired session returns, so do not claim the CRM is missing the doctype.
+                403 -> "The CRM refused this ($detail). Sign in again; if it keeps happening, visits may not be allowed for your role."
+                else -> "Could not save the visit ($detail)."
+            }
 
         internal fun recentVisitFilters(nowMs: Long, days: Int, zone: java.util.TimeZone): String =
             "[[\"visited_at\",\">=\",\"${formatVisitTime(nowMs - days * 86_400_000L, zone)}\"]]"

@@ -28,6 +28,9 @@ data class RouteLink(val url: String, val used: Int, val skipped: Int)
 private const val MAX_STOPS = 9
 private const val POOR_ACCURACY_M = 100f
 
+/** Used when the phone gives no accuracy figure, so the sheet warns instead of claiming 0 m. */
+const val UNKNOWN_ACCURACY_M = 9_999f
+
 private fun coord(value: Double): String = String.format(Locale.US, "%.6f", value)
 
 fun mapsLink(lat: Double, lon: Double): String =
@@ -97,6 +100,12 @@ fun routeUrl(stops: List<Visit>, fromLat: Double?, fromLon: Double?): RouteLink 
         if (waypoints.isNotEmpty()) append("&waypoints=$waypoints")
     }
     return RouteLink(url, used.size, ordered.size - used.size)
+}
+
+/** Location providers to try, best first. Below Android 12 the GPS provider needs the precise-location permission. */
+fun usableProviders(gpsEnabled: Boolean, networkEnabled: Boolean, hasFine: Boolean, sdk: Int): List<String> = buildList {
+    if (gpsEnabled && (hasFine || sdk >= 31)) add("gps")
+    if (networkEnabled) add("network")
 }
 
 fun accuracyWarning(accuracyM: Float): Boolean = accuracyM > POOR_ACCURACY_M

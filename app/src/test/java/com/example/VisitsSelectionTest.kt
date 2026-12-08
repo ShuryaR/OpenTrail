@@ -26,4 +26,23 @@ class VisitsSelectionTest {
         assertEquals(setOf("b"), s.selected)
         assertEquals(listOf("b", "d"), s.visits.map { it.name })
     }
+
+    @Test fun planningFlagBlocksASecondRoutePlan() {
+        assertTrue(three.toggle("a").beginPlanning().planning)
+        assertTrue(three.toggle("a").beginPlanning().canPlan().not())
+        assertTrue(three.toggle("a").canPlan())
+        assertTrue(three.toggle("a").beginPlanning().routeReady(com.example.visits.RouteLink("u", 1, 0)).route != null)
+        assertTrue(three.toggle("a").beginPlanning().routeReady(com.example.visits.RouteLink("u", 1, 0)).planning.not())
+    }
+
+    @Test fun routeIsHandedToTheScreenOnce() {
+        val s = three.toggle("a").beginPlanning().routeReady(com.example.visits.RouteLink("u", 1, 0))
+        assertTrue(s.routeShown().route == null)
+    }
+
+    @Test fun duplicateStopsAtTheSameLeadAreMerged() {
+        val a1 = v("a1").copy(docname = "L1"); val a2 = v("a2").copy(docname = "L1"); val b = v("b")
+        val s = VisitsState(visits = listOf(a1, a2, b)).toggle("a1").toggle("a2").toggle("b")
+        assertEquals(listOf("a1", "b"), s.selectedVisits().map { it.name })
+    }
 }

@@ -55,6 +55,8 @@ class RecordDetailViewModel(
     private val _checkIn = MutableStateFlow(com.example.visits.CheckInState())
     val checkIn: StateFlow<com.example.visits.CheckInState> = _checkIn
 
+    private var checkInJob: kotlinx.coroutines.Job? = null
+
     private val _visits = MutableStateFlow<List<com.example.visits.Visit>>(emptyList())
     val visits: StateFlow<List<com.example.visits.Visit>> = _visits
 
@@ -116,7 +118,8 @@ class RecordDetailViewModel(
     fun startCheckIn(context: Context) {
         if (_checkIn.value.phase == com.example.visits.CheckInPhase.LOCATING) return
         _checkIn.update { it.locating() }
-        viewModelScope.launch {
+        checkInJob?.cancel()
+        checkInJob = viewModelScope.launch {
             when (val fix = com.example.visits.currentFix(context.applicationContext)) {
                 is com.example.visits.FixResult.Ok -> _checkIn.update { it.fixed(fix.draft) }
                 com.example.visits.FixResult.NoPermission -> _checkIn.update { it.failed("Location permission is needed to check in.") }
@@ -126,18 +129,29 @@ class RecordDetailViewModel(
         }
     }
 
-    fun checkInPermissionDenied() = _checkIn.update { it.failed("Location permission is needed to check in.") }
+    fun checkInPermissionDenied(blockedForGood: Boolean = false) = _checkIn.update {
+        it.failed(
+            if (blockedForGood) "Location is blocked for this app. Turn it on in the app's settings under Permissions."
+            else "Location permission is needed to check in.",
+            needsSettings = blockedForGood
+        )
+    }
 
     fun onCheckInNote(note: String) = _checkIn.update { it.withNote(note) }
 
-    fun dismissCheckIn() = _checkIn.update { it.dismissed() }
+    /** Cancel stops a location request still running. A save already on its way cannot be abandoned half-way. */
+    fun dismissCheckIn() {
+        if (_checkIn.value.phase == com.example.visits.CheckInPhase.SAVING) return
+        checkInJob?.cancel()
+        _checkIn.update { it.dismissed() }
+    }
 
     fun saveCheckIn() {
         val state = _checkIn.value
         val draft = state.draft
         if (!state.canSave() || draft == null) return
         _checkIn.update { it.saving() }
-        viewModelScope.launch {
+        checkInJob = viewModelScope.launch {
             when (val res = repository.checkIn(doctype, docname, draft)) {
                 is RepoResult.Success -> {
                     _checkIn.update { it.saved() }
