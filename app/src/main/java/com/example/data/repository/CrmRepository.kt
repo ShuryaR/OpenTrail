@@ -411,7 +411,7 @@ class CrmRepository(
         val service = FrappeClientFactory.createService(session)
         val filters = "[[\"reference_doctype\",\"=\",\"$doctype\"],[\"reference_docname\",\"=\",\"$docname\"]]"
         runCatching {
-            val resp = service.listResources("CRM Note", filters = filters, orderBy = "creation desc")
+            val resp = listNoteDocs(service, filters = filters)
             if (resp.isSuccessful) {
                 val notes = resp.body()?.data.orEmpty().map { row ->
                     CrmNoteEntity(
@@ -580,7 +580,7 @@ class CrmRepository(
             "reference_docname" to docname
         )
         runCatching {
-            val resp = service.createResource("CRM Note", payload)
+            val resp = createNoteDoc(service, payload)
             if (resp.isSuccessful) {
                 RepoResult.Success(Unit)
             } else if (resp.code() == 404) {
@@ -751,8 +751,8 @@ class CrmRepository(
         val supportsCrmNoteRef = item.referenceDoctype in setOf("CRM Lead", "CRM Deal", "Lead", "Opportunity")
         if (!item.note.isNullOrBlank() && supportsCrmNoteRef && !item.referenceDocname.isNullOrBlank()) {
             _syncStage.value = "Creating CRM Note…"
-            val noteResp = service.createResource(
-                "CRM Note",
+            val noteResp = createNoteDoc(
+                service,
                 mapOf(
                     "title" to (item.disposition ?: "Call Note"),
                     "content" to item.note,
@@ -995,6 +995,31 @@ class CrmRepository(
      * Safety net: every 15 minutes, while online, upload anything still waiting. Without it a run of
      * failures can push the one-off retry hours into the future (WorkManager backoff reaches 5 h).
      */
+    /**
+     * Frappe CRM calls its note document "FCRM Note"; older installs used "CRM Note". Try the current
+     * name first and fall back only when the site says it does not have (or will not show) the other.
+     */
+    private suspend fun createNoteDoc(
+        service: FrappeApiService,
+        payload: Map<String, Any?>
+    ): retrofit2.Response<com.example.data.remote.FrappeDocEnvelope> {
+        var last = service.createResource("FCRM Note", payload)
+        if (!last.isSuccessful && last.code() in NOTE_FALLBACK_CODES) last = service.createResource("CRM Note", payload)
+        return last
+    }
+
+    private suspend fun listNoteDocs(
+        service: FrappeApiService,
+        fields: String = "[\"*\"]",
+        filters: String? = null
+    ): retrofit2.Response<com.example.data.remote.FrappeListEnvelope> {
+        var last = service.listResources("FCRM Note", fields = fields, filters = filters, orderBy = "creation desc")
+        if (!last.isSuccessful && last.code() in NOTE_FALLBACK_CODES) {
+            last = service.listResources("CRM Note", fields = fields, filters = filters, orderBy = "creation desc")
+        }
+        return last
+    }
+
     /** True when the signed-in user has a manager role. Any failure means "not a manager". */
     suspend fun fetchIsManager(): Boolean = withContext(Dispatchers.IO) {
         val session = credentialStore.getAuthSession()
@@ -1032,6 +1057,19 @@ class CrmRepository(
                             if (asCaller == null || asReceiver == null) null else asCaller + asReceiver
                         }
                     }
+                    val noteRows = async {
+                        // Outcomes live in the title of the note each call links to. If notes cannot be read
+                        // the dashboard still works, with every outcome shown as "No outcome logged".
+                        val resp = runCatching {
+                            listNoteDocs(
+                                service, fields = "[\"name\",\"title\"]",
+                                filters = dashboardFilters("creation", since, if (teamWide) null else "owner", if (teamWide) null else me)
+                            )
+                        }.getOrNull()
+                        if (resp?.isSuccessful == true) {
+                            resp.body()?.data.orEmpty().associate { it.str("name") to it.str("title") }
+                        } else emptyMap()
+                    }
                     val leadRows = async {
                         listAllPaged(service, "CRM Lead", orderBy = "creation desc", fallbackDoctype = "Lead",
                             fallbackOrderBy = "creation desc",
@@ -1042,8 +1080,9 @@ class CrmRepository(
                             fallbackOrderBy = "creation desc",
                             filters = dashboardFilters("creation", since, if (teamWide) null else "deal_owner", if (teamWide) null else me))
                     }
+                    val noteTitles = noteRows.await()
                     val calls = callRows.await() ?: return@coroutineScope RepoResult.Error("Could not load call logs.")
-                    val remoteCalls = calls.mapNotNull { dashCallFromRow(it, parseFrappeDate(it.str("creation", "start_time"))) }
+                    val remoteCalls = calls.mapNotNull { dashCallFromRow(it, parseFrappeDate(it.str("creation", "start_time")), noteTitles) }
                     val localCalls = if (me.isBlank()) emptyList() else callLogDao.getNotYetSynced().map { item ->
                         val direction = runCatching { CallDirection.valueOf(item.direction) }.getOrDefault(CallDirection.OUTGOING)
                         DashCall(
@@ -1118,6 +1157,7 @@ class CrmRepository(
     }
 
     companion object {
+        private val NOTE_FALLBACK_CODES = setOf(403, 404)
         private const val PAGE_SIZE = 500
         private const val MAX_SYNC_ROWS = 5000
         private const val CALL_HISTORY_DAYS = 30L

@@ -33,7 +33,7 @@ class DashboardFiltersTest {
         val c = dashCallFromRow(mapOf("name" to "CALL-1", "id" to "onebook-1-5", "type" to "Outgoing", "status" to "Completed",
             "duration" to 42.0, "caller" to "a@x.com", "receiver" to "", "owner" to "boss@x.com", "note" to "[Interested] ok"), 1000L)!!
         assertEquals("a@x.com", c.agent); assertTrue(c.outgoing); assertFalse(c.missed)
-        assertEquals(42, c.durationSeconds); assertEquals(Outcome.INTERESTED, c.outcome); assertEquals("onebook-1-5", c.id)
+        assertEquals(42, c.durationSeconds); assertEquals("onebook-1-5", c.id)
     }
 
     @Test fun incomingCallIsAttributedToReceiverAndNoAnswerIsMissed() {
@@ -67,5 +67,17 @@ class DashboardFiltersTest {
         assertEquals(listOf("Sales User", "Sales Manager"), rolesFromUserDoc(doc))
         assertEquals(emptyList<String>(), rolesFromUserDoc(mapOf("name" to "a@x.com")))
         assertEquals(emptyList<String>(), rolesFromUserDoc(mapOf("roles" to "not a list")))
+    }
+
+    @Test fun outcomeComesFromTheLinkedNoteTitle() {
+        val row = mapOf("name" to "C1", "type" to "Outgoing", "caller" to "a@x.com", "note" to "note-1")
+        assertEquals(Outcome.INTERESTED, dashCallFromRow(row, 1L, mapOf("note-1" to "Interested"))!!.outcome)
+        assertEquals(Outcome.NONE, dashCallFromRow(row, 1L, mapOf("other" to "Interested"))!!.outcome)
+        assertEquals(Outcome.NONE, dashCallFromRow(row, 1L)!!.outcome)
+    }
+
+    @Test fun noteDocnameIsNeverParsedAsAnOutcome() {
+        val row = mapOf("name" to "C1", "type" to "Outgoing", "note" to "[Interested] pasted")
+        assertEquals(Outcome.NONE, dashCallFromRow(row, 1L)!!.outcome)
     }
 }

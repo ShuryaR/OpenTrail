@@ -14,8 +14,10 @@ data class DashboardData(
 /**
  * A CRM Call Log row as a [DashCall], or null when it has neither a name nor an id. Outgoing calls
  * belong to the `caller`, incoming ones to the `receiver`, and either falls back to the row's owner.
+ * The call's `note` is a link to a CRM note; the wrap-up writes the outcome as that note's title, so
+ * [noteTitles] (note name to title) supplies the outcome.
  */
-fun dashCallFromRow(row: Map<String, Any?>, timestampMs: Long): DashCall? {
+fun dashCallFromRow(row: Map<String, Any?>, timestampMs: Long, noteTitles: Map<String, String> = emptyMap()): DashCall? {
     val id = row.str("id").ifBlank { row.str("name") }
     if (id.isBlank()) return null
     val incoming = row.str("type").equals("Incoming", ignoreCase = true)
@@ -30,7 +32,7 @@ fun dashCallFromRow(row: Map<String, Any?>, timestampMs: Long): DashCall? {
         missed = incoming && status.equals("No Answer", ignoreCase = true),
         durationSeconds = row.integer("duration"),
         status = status,
-        outcome = outcomeOf(null, row.str("note"))
+        outcome = outcomeOf(noteTitles[row.str("note")], null)
     )
 }
 
