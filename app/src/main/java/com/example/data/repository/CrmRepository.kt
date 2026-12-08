@@ -1001,6 +1001,24 @@ class CrmRepository(
         }.getOrElse { RepoResult.Error("Could not reach Frappe to create the lead.") }
     }
 
+    /** Attaches one photo of a card to a lead as a private file. A failure is reported, never hidden. */
+    suspend fun uploadCardImage(leadName: String, file: File, index: Int): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        if (!file.exists() || file.length() == 0L) return@withContext RepoResult.Error("Card image was not attached: photo is missing.")
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext RepoResult.Error("Card image was not attached: sign in first.")
+        val (_, service) = ensureCsrfService(session)
+        runCatching {
+            val filePart = MultipartBody.Part.createFormData(
+                "file", cardImageFileName(leadName, index), file.asRequestBody("image/jpeg".toMediaTypeOrNull())
+            )
+            val parts = listOf(filePart) + recordUploadFields("CRM Lead", leadName)
+                .map { (k, v) -> MultipartBody.Part.createFormData(k, v) }
+            val resp = service.uploadPrivateFile(parts)
+            if (resp.isSuccessful) RepoResult.Success(Unit)
+            else RepoResult.Error("Card image was not attached: ${extractFrappeError(resp.code(), resp.errorBody()?.string())}")
+        }.getOrElse { RepoResult.Error("Card image was not attached: could not reach Frappe.") }
+    }
+
     /** Leads that may already be this card's owner: same phone first, then a similar name. */
     suspend fun findExistingForCard(card: com.example.cardscan.ScannedCard): List<LeadMatch> = withContext(Dispatchers.IO) {
         val byPhone = card.phones.mapNotNull { leadDao.findByNormalizedPhone(PhoneNormalizer.normalize(it)) }
@@ -1322,6 +1340,12 @@ class CrmRepository(
             rawPhone.none { it == '*' || it == '#' } && PhoneNormalizer.toDialable(rawPhone).count { it.isDigit() } >= 8
 
         /** The lead created for a ringing number nobody has a record for: named after the number, to rename later. */
+        internal fun cardImageFileName(leadName: String, index: Int): String =
+            "card-${leadName.replace(Regex("[^A-Za-z0-9-]+"), "-")}-${index + 1}.jpg"
+
+        internal fun recordUploadFields(doctype: String, docname: String): Map<String, String> =
+            mapOf("is_private" to "1", "doctype" to doctype, "docname" to docname)
+
         internal fun canCreateLeadFromCard(card: com.example.cardscan.ScannedCard): Boolean =
             card.firstName.isNotBlank() || card.company.isNotBlank()
 
