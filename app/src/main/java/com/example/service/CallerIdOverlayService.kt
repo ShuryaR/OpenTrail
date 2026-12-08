@@ -295,6 +295,7 @@ class CallerIdOverlayService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(autoDismissRunnable)
         removeOverlay()
+        runCatching { NotificationManagerCompat.from(this).cancel(4099) }
         super.onDestroy()
     }
 

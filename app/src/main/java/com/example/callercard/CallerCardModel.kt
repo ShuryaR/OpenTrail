@@ -86,7 +86,7 @@ fun buildCallerCard(
 }
 
 private fun unknownCard(phone: String): CallerCardModel {
-    if (phone.isBlank()) {
+    if (phone.none { it.isDigit() }) {
         return CallerCardModel("?", "Unknown caller", "Number hidden", emptyList(), emptyList(), null, "Unknown caller. Number hidden.")
     }
     val shown = shownNumber(phone)
@@ -97,7 +97,7 @@ private fun unknownCard(phone: String): CallerCardModel {
         subtitle = shown,
         chips = listOf("Not in your CRM"),
         rows = listOf(row),
-        primary = CardAction.CREATE_LEAD,
+        primary = CardAction.CREATE_LEAD.takeIf { com.example.data.repository.CrmRepository.canCreateLeadFor(phone) },
         spoken = "New number $shown. Not in your CRM. ${row.text}"
     )
 }

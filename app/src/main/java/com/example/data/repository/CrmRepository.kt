@@ -363,7 +363,7 @@ class CrmRepository(
                             else -> CallDirection.OUTGOING.name
                         },
                         durationSeconds = row.integer("duration"),
-                        timestampMs = parseFrappeDate(row.str("creation", "start_time")),
+                        timestampMs = parseFrappeDate(com.example.dashboard.callTimeText(row)),
                         remoteAudioUrl = row.str("recording_url"),
                         referenceDoctype = row.str("reference_doctype").ifBlank { null } ?: match?.doctype,
                         referenceDocname = row.str("reference_docname").ifBlank { null } ?: match?.docname,
@@ -482,6 +482,11 @@ class CrmRepository(
             )
         }
         return null
+    }
+
+    suspend fun isExcludedNumber(rawPhone: String): Boolean {
+        val normalized = PhoneNormalizer.normalize(rawPhone)
+        return normalized.isNotBlank() && excludedNumberDao.isExcluded(normalized)
     }
 
     suspend fun shouldRecordAndSyncCall(rawPhone: String, simSlotIndex: Int): Boolean {

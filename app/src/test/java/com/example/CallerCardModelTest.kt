@@ -102,6 +102,16 @@ class CallerCardModelTest {
         assertEquals("Unknown caller", c.title); assertNull(c.primary); assertTrue(c.rows.isEmpty())
     }
 
+    @Test fun numberWithoutDigitsIsUnknownCallerWithNoCreateLead() {
+        val c = card(CallerCardInput(phone = "Private", known = false))
+        assertEquals("Unknown caller", c.title); assertNull(c.primary)
+    }
+
+    @Test fun shortCodeOffersNoCreateLead() {
+        val c = card(CallerCardInput(phone = "121", known = false))
+        assertNull(c.primary)
+    }
+
     @Test fun spokenReadsEveryRow() {
         val c = card(lead())
         assertTrue(c.spoken.contains("Anu"))

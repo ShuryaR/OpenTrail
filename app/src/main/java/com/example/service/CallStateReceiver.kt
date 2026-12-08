@@ -27,6 +27,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Pure rules for when the ringing card is shown. */
+object CardPolicy {
+    /** Android announces a ring twice, once without the number; the blank one must not replace a card already shown for this call. */
+    fun skipBlankRing(cardShownMs: Long, callStartMs: Long, idleMs: Long, ringMs: Long): Boolean =
+        cardShownMs >= callStartMs || idleMs >= ringMs
+
+    /** Numbers the agent's privacy settings keep out of the CRM get no "New number / Create lead" card. */
+    fun allowed(known: Boolean, excluded: Boolean, crmOnly: Boolean): Boolean = known || (!excluded && !crmOnly)
+}
+
 class CallStateReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
@@ -72,14 +82,24 @@ class CallStateReceiver : BroadcastReceiver() {
                     // Android often announces the ring twice, first with no number. Wait briefly so a number
                     // that follows is shown instead of "Unknown caller", and skip if the call already ended.
                     kotlinx.coroutines.delay(NUMBER_WAIT_MS)
-                    if (prefs.getLong(KEY_CARD_SHOWN_MS, 0L) >= ringMs || prefs.getLong(KEY_IDLE_MS, 0L) >= ringMs) {
+                    if (CardPolicy.skipBlankRing(
+                            prefs.getLong(KEY_CARD_SHOWN_MS, 0L), prefs.getLong(KEY_CALL_START_MS, 0L),
+                            prefs.getLong(KEY_IDLE_MS, 0L), ringMs
+                        )
+                    ) {
                         prefs.edit().putString(KEY_LAST_STATE, state).apply()
                         return
                     }
                 }
-                prefs.edit().putLong(KEY_CARD_SHOWN_MS, ringMs).apply()
                 runCatching {
                     val input = app.repository.callerCardInput(incomingNumber)
+                    val allowed = CardPolicy.allowed(
+                        known = input.known,
+                        excluded = app.repository.isExcludedNumber(incomingNumber.orEmpty()),
+                        crmOnly = app.credentialStore.getSettings().privacyFilterMode == com.example.data.local.PrivacyFilterMode.CRM_ONLY
+                    )
+                    if (!allowed) return@runCatching
+                    prefs.edit().putLong(KEY_CARD_SHOWN_MS, ringMs).apply()
                     val card = com.example.callercard.buildCallerCard(input, System.currentTimeMillis())
                     val overlayIntent = Intent(app, CallerIdOverlayService::class.java).apply {
                         putExtra(CallerIdOverlayService.EXTRA_CARD_JSON, card.toJson())
