@@ -35,3 +35,16 @@ suspend fun readCardText(context: Context, file: File): String {
         recognizer.close()
     }
 }
+
+/** Deletes card photos older than a day; they are personal data and only needed until the lead is saved. */
+fun sweepOldCardPhotos(context: Context, maxAgeMs: Long = 24L * 60 * 60 * 1000) {
+    val dir = File(context.cacheDir, "cards")
+    val files = dir.listFiles()?.toList().orEmpty()
+    staleCardFiles(files, System.currentTimeMillis(), maxAgeMs).forEach { it.delete() }
+}
+
+/** Newest non-empty camera result not already in [known]; used when the screen was recreated and lost the file path. */
+fun latestCardPhoto(context: Context, known: List<File>): File? =
+    File(context.cacheDir, "cards").listFiles()
+        ?.filter { it.length() > 0L && known.none { k -> k.absolutePath == it.absolutePath } }
+        ?.maxByOrNull { it.lastModified() }

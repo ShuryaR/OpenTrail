@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.cardscan.CardField
 import com.example.cardscan.ScanMode
 import com.example.cardscan.cardPhotoUri
+import com.example.cardscan.latestCardPhoto
 import com.example.cardscan.newCardPhotoFile
 import com.example.ui.viewmodel.CardScanViewModel
 import java.io.File
@@ -56,20 +58,26 @@ fun CardScanScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var pending by remember { mutableStateOf<File?>(null) }
-    var started by remember { mutableStateOf(false) }
+    // Saveable: turning the phone sideways (cards are landscape) recreates the activity while the camera is open.
+    var pendingPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var started by rememberSaveable { mutableStateOf(false) }
 
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val file = pending
-        pending = null
+        val remembered = pendingPath?.let { File(it) }
+        pendingPath = null
+        val file = remembered?.takeIf { it.length() > 0L } ?: if (ok) latestCardPhoto(context, state.photos) else null
         if (ok && file != null && file.length() > 0L) viewModel.onPhoto(file)
-        else if (state.photos.isEmpty()) onBack() // cancelled before anything was taken: nothing saved
+        else {
+            remembered?.delete() // cancelled: nothing is kept
+            if (state.photos.isEmpty()) onBack()
+        }
     }
     fun takePhoto() {
         val file = newCardPhotoFile(context)
-        pending = file
+        pendingPath = file.absolutePath
         runCatching { camera.launch(cardPhotoUri(context, file)) }.onFailure {
-            pending = null
+            pendingPath = null
+            file.delete()
             if (state.photos.isEmpty()) onBack()
         }
     }
@@ -148,7 +156,7 @@ fun CardScanScreen(
             }
 
             Button(
-                onClick = { viewModel.save { onOpenRecord("CRM Lead", it) } },
+                onClick = { viewModel.save { doctype, name -> onOpenRecord(doctype, name) } },
                 enabled = state.canSave() || (state.savedLead != null && !state.busy),
                 modifier = Modifier.fillMaxWidth().testTag("scan_save")
             ) {

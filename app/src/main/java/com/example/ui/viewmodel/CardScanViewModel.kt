@@ -9,7 +9,9 @@ import com.example.cardscan.CardScanState
 import com.example.cardscan.ScanMode
 import com.example.cardscan.parseCardText
 import com.example.cardscan.readCardText
+import com.example.cardscan.sweepOldCardPhotos
 import com.example.data.repository.CrmRepository
+import com.example.data.repository.LeadMatch
 import com.example.data.repository.RepoResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +24,10 @@ class CardScanViewModel(
     private val repository: CrmRepository,
     private val appContext: Context
 ) : ViewModel() {
+
+    init {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { sweepOldCardPhotos(appContext) }
+    }
 
     private val _state = MutableStateFlow(CardScanState())
     val state: StateFlow<CardScanState> = _state.asStateFlow()
@@ -64,32 +70,64 @@ class CardScanViewModel(
         }
     }
 
-    /** Creates or picks the lead, then attaches every photo. A failed attach keeps the lead and allows Retry. */
-    fun save(onDone: (String) -> Unit) {
+    /**
+     * Creates or picks the record, then attaches each photo not yet attached. A failed attach keeps the record and
+     * allows Retry without re-attaching photos that already went through. A number already in the CRM never creates
+     * a duplicate: the screen switches to "Add to existing" with that record chosen.
+     */
+    fun save(onDone: (doctype: String, name: String) -> Unit) {
         val start = _state.value
+        if (start.busy) return
         if (!start.canSave() && start.savedLead == null) return
         _state.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
+            var doctype = start.savedDoctype
             val leadName = start.savedLead ?: when (start.mode) {
                 ScanMode.CREATE -> when (val res = repository.createLeadFromCard(start.card)) {
-                    is RepoResult.Success -> res.data
+                    is RepoResult.Success -> {
+                        val made = res.data
+                        if (made.existing) {
+                            _state.update { it.existingFound(LeadMatch(made.name, made.displayName, "", "", made.doctype)) }
+                            return@launch
+                        }
+                        doctype = made.doctype
+                        made.name
+                    }
                     is RepoResult.Error -> {
                         _state.update { it.copy(busy = false, message = res.message) }
                         return@launch
                     }
                 }
-                ScanMode.ATTACH -> start.selected ?: return@launch
-            }
-            start.photos.forEachIndexed { index, file ->
-                val res = repository.uploadCardImage(leadName, file, index)
-                if (res is RepoResult.Error) {
-                    _state.update { it.copy(busy = false, savedLead = leadName, message = "Lead saved. ${res.message}") }
-                    return@launch
+                ScanMode.ATTACH -> {
+                    val match = start.selectedMatch()
+                    if (match == null) {
+                        _state.update { it.copy(busy = false) }
+                        return@launch
+                    }
+                    doctype = match.doctype
+                    match.name
                 }
             }
+            _state.update { it.copy(savedLead = leadName, savedDoctype = doctype) }
+            for (index in _state.value.pendingUploadIndexes()) {
+                val file = _state.value.photos[index]
+                val res = repository.uploadCardImage(leadName, file, index, doctype)
+                if (res is RepoResult.Error) {
+                    _state.update { it.copy(busy = false, message = "Saved to $leadName. ${res.message}") }
+                    return@launch
+                }
+                file.delete() // personal data: gone as soon as it is safely in the CRM
+                _state.update { it.markUploaded(index) }
+            }
             _state.update { it.copy(busy = false, savedLead = null) }
-            onDone(leadName)
+            onDone(doctype, leadName)
         }
+    }
+
+    override fun onCleared() {
+        // Photos are personal data. Keep them only while an attach Retry is still pending.
+        val s = _state.value
+        if (s.savedLead == null) s.photos.forEach { it.delete() }
     }
 
     class Factory(private val repository: CrmRepository, private val appContext: Context) : ViewModelProvider.Factory {

@@ -18,7 +18,10 @@ data class CardScanState(
     val busy: Boolean = false,
     val message: String? = null,
     /** Set once the lead exists but its images are not all attached, so Retry only re-sends images. */
-    val savedLead: String? = null
+    val savedLead: String? = null,
+    val savedDoctype: String = "CRM Lead",
+    /** Indexes of photos already attached, so Retry never attaches one twice. */
+    val uploaded: Set<Int> = emptySet()
 ) {
     fun canSave(): Boolean = !busy && when (mode) {
         ScanMode.CREATE -> CrmRepository.canCreateLeadFromCard(card)
@@ -26,6 +29,20 @@ data class CardScanState(
     }
 
     fun withPhoto(file: File): CardScanState = copy(photos = photos + file)
+
+    fun markUploaded(index: Int): CardScanState = copy(uploaded = uploaded + index)
+
+    fun pendingUploadIndexes(): List<Int> = photos.indices.filter { it !in uploaded }
+
+    fun selectedMatch(): LeadMatch? = matches.firstOrNull { it.name == selected }
+
+    /** The number belongs to a record already in the CRM: offer attaching there instead of creating a duplicate. */
+    fun existingFound(match: LeadMatch): CardScanState = copy(
+        mode = ScanMode.ATTACH,
+        matches = listOf(match) + matches.filter { it.name != match.name },
+        selected = match.name, busy = false,
+        message = "This number is already in your CRM as ${match.displayName}. Attach the card there, or change the number to make a new lead."
+    )
 
     fun withField(field: CardField, value: String): CardScanState = copy(
         card = when (field) {
@@ -39,3 +56,7 @@ data class CardScanState(
         }
     )
 }
+
+/** Card photos older than [maxAgeMs]; they hold personal data and are deleted when the scan screen opens. */
+fun staleCardFiles(files: List<File>, nowMs: Long, maxAgeMs: Long): List<File> =
+    files.filter { nowMs - it.lastModified() > maxAgeMs }

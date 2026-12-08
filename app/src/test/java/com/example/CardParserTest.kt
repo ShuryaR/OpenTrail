@@ -62,6 +62,22 @@ class CardParserTest {
         assertEquals("SNR TRADERS", c.company); assertEquals("Proprietor", c.jobTitle)
     }
 
+    @Test fun doctorPrefixIsPartOfTheNameNotTheTitle() {
+        val c = parseCardText("Dr. Anu Menon\nMBBS, MD (Derm)\nVelantis Clinic\n98765 43210")
+        assertEquals("Anu", c.firstName); assertEquals("Menon", c.lastName)
+        assertEquals("Velantis Clinic", c.company)
+    }
+
+    @Test fun phoneSharingALineWithAnEmailIsKept() {
+        val c = parseCardText("Anu Menon\nM: 98765 43210 | anu@x.in")
+        assertEquals(listOf("98765 43210"), c.phones); assertEquals("anu@x.in", c.email)
+    }
+
+    @Test fun companyAndTitleLinesWithAddressWordsAreKept() {
+        val c = parseCardText("Anu Menon\nHead - Sales, India\nAcme India Pvt Ltd\n98765 43210")
+        assertEquals("Acme India Pvt Ltd", c.company); assertEquals("Head - Sales, India", c.jobTitle)
+    }
+
     @Test fun emptyTextGivesEmptyCard() {
         assertEquals(ScannedCard(), parseCardText(""))
     }
