@@ -38,6 +38,10 @@ fun dashCallFromRow(row: Map<String, Any?>, timestampMs: Long): DashCall? {
 fun dashRecordFromRow(row: Map<String, Any?>, ownerField: String, createdMs: Long): DashRecord =
     DashRecord(agent = row.str(ownerField).ifBlank { row.str("owner") }, createdMs = createdMs)
 
+/** Role names from a Frappe User document's `roles` child table (rows like `{"role": "Sales User"}`). */
+fun rolesFromUserDoc(doc: Map<String, Any?>): List<String> =
+    (doc["roles"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("role") as? String }
+
 /** Managers are users with the Sales Manager or System Manager role. */
 fun isManagerRole(roles: List<String>): Boolean =
     roles.any { it.equals("Sales Manager", ignoreCase = true) || it.equals("System Manager", ignoreCase = true) }

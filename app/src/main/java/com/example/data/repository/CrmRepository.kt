@@ -13,6 +13,7 @@ import com.example.dashboard.dashCallFromRow
 import com.example.dashboard.dashRecordFromRow
 import com.example.dashboard.isManagerRole
 import com.example.dashboard.outcomeOf
+import com.example.dashboard.rolesFromUserDoc
 import com.example.data.local.AppDatabase
 import com.example.data.local.AuthMode
 import com.example.data.local.AuthSession
@@ -999,8 +1000,9 @@ class CrmRepository(
         val session = credentialStore.getAuthSession()
         if (!session.isAuthenticated) return@withContext false
         runCatching {
-            val resp = FrappeClientFactory.createService(session).getRoles()
-            resp.isSuccessful && isManagerRole(resp.body()?.message.orEmpty())
+            // The CRM has no get_roles method; a user can read their own User document, which lists roles.
+            val resp = FrappeClientFactory.createService(session).getUser(session.loggedInUser.trim())
+            resp.isSuccessful && isManagerRole(rolesFromUserDoc(resp.body()?.data.orEmpty()))
         }.getOrDefault(false)
     }
 

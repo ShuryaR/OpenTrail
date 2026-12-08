@@ -4,6 +4,7 @@ import com.example.dashboard.Outcome
 import com.example.dashboard.dashRecordFromRow
 import com.example.dashboard.dashCallFromRow
 import com.example.dashboard.isManagerRole
+import com.example.dashboard.rolesFromUserDoc
 import com.example.data.repository.CrmRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,5 +60,12 @@ class DashboardFiltersTest {
         assertTrue(isManagerRole(listOf("System Manager")))
         assertFalse(isManagerRole(listOf("Sales User", "Guest")))
         assertFalse(isManagerRole(emptyList()))
+    }
+
+    @Test fun rolesAreReadFromTheUserDocument() {
+        val doc = mapOf("name" to "a@x.com", "roles" to listOf(mapOf("role" to "Sales User"), mapOf("role" to "Sales Manager")))
+        assertEquals(listOf("Sales User", "Sales Manager"), rolesFromUserDoc(doc))
+        assertEquals(emptyList<String>(), rolesFromUserDoc(mapOf("name" to "a@x.com")))
+        assertEquals(emptyList<String>(), rolesFromUserDoc(mapOf("roles" to "not a list")))
     }
 }

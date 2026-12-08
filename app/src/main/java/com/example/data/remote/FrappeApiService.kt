@@ -20,8 +20,8 @@ interface FrappeApiService {
     @GET("api/method/frappe.auth.get_logged_user")
     suspend fun getLoggedUser(): Response<FrappeMessageResponse>
 
-    @GET("api/method/frappe.core.doctype.user.user.get_roles")
-    suspend fun getRoles(): Response<FrappeRolesResponse>
+    @GET("api/resource/User/{name}")
+    suspend fun getUser(@Path("name") name: String): Response<FrappeDocEnvelope>
 
     @GET("crm")
     suspend fun fetchCrmPage(): Response<ResponseBody>
