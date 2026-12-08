@@ -57,3 +57,18 @@ fun periodWindows(
         previous = MillisRange(previousStartMs, minOf(previousStartMs + elapsed, startMs))
     )
 }
+
+/**
+ * The conversations target for the period so far: the daily goal times the calendar days elapsed,
+ * counting the current day. Today's target is just the daily goal.
+ */
+fun goalTarget(period: DashboardPeriod, dailyGoal: Int, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): Int {
+    val current = periodWindows(period, nowMs, zone).current
+    val day = Calendar.getInstance(zone).apply { timeInMillis = current.startMs }
+    var days = 1
+    while (true) {
+        day.add(Calendar.DAY_OF_YEAR, 1)
+        if (day.timeInMillis < current.endMs) days++ else break
+    }
+    return dailyGoal * days
+}

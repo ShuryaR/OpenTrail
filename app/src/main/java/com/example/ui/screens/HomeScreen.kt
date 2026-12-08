@@ -89,7 +89,8 @@ fun HomeScreen(
     viewModel: PipelineViewModel,
     onOpenWizard: () -> Unit,
     onOpenSettingsSync: () -> Unit,
-    onOpenRecord: (doctype: String, docname: String) -> Unit
+    onOpenRecord: (doctype: String, docname: String) -> Unit,
+    onOpenDashboard: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -180,7 +181,8 @@ fun HomeScreen(
                     isRefreshing = state.isRefreshing,
                     onHealthClick = onOpenWizard,
                     onRefresh = { viewModel.refreshPipeline() },
-                    onOpenSettings = onOpenSettingsSync
+                    onOpenSettings = onOpenSettingsSync,
+                    onOpenDashboard = onOpenDashboard
                 )
                 Box(modifier = Modifier.fillMaxWidth().height(3.dp)) {
                     if (state.isRefreshing || state.syncStage != null) {
@@ -321,6 +323,7 @@ fun HomeScreen(
                             syncConfirmedBanner = state.syncConfirmedBanner,
                             onLogUnlogged = { viewModel.startBacklog() },
                             onOpenSyncQueue = onOpenSettingsSync,
+                            onOpenDashboard = onOpenDashboard,
                             compact = true
                         )
 

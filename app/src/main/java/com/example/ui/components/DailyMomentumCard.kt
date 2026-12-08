@@ -48,7 +48,8 @@ fun DailyMomentumCard(
     onLogUnlogged: () -> Unit,
     onOpenSyncQueue: () -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    onOpenDashboard: () -> Unit = {}
 ) {
     val safeGoal = dailyCallGoal.coerceAtLeast(1)
     val progress = (callsTodayCount.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
@@ -99,7 +100,8 @@ fun DailyMomentumCard(
                 unloggedCallsCount = unloggedCallsCount,
                 syncStage = syncStage,
                 onLogUnlogged = onLogUnlogged,
-                onOpenSyncQueue = onOpenSyncQueue
+                onOpenSyncQueue = onOpenSyncQueue,
+                onOpenDashboard = onOpenDashboard
             )
         } else Card(
             shape = RoundedCornerShape(16.dp),
@@ -231,7 +233,8 @@ private fun CompactGoalRow(
     unloggedCallsCount: Int,
     syncStage: String?,
     onLogUnlogged: () -> Unit,
-    onOpenSyncQueue: () -> Unit
+    onOpenSyncQueue: () -> Unit,
+    onOpenDashboard: () -> Unit
 ) {
     val tint = if (goalReached) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
     Surface(
@@ -240,6 +243,7 @@ private fun CompactGoalRow(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClickLabel = "Open dashboard", onClick = onOpenDashboard)
             .testTag("daily_momentum_card_compact")
     ) {
         Row(

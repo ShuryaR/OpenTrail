@@ -28,6 +28,8 @@ import com.example.ui.screens.SettingsSyncScreen
 import com.example.ui.theme.OneBookDialerTheme
 import com.example.ui.viewmodel.AuthViewModel
 import com.example.ui.viewmodel.PipelineViewModel
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.viewmodel.DashboardViewModel
 import com.example.ui.viewmodel.RecordDetailViewModel
 import com.example.ui.viewmodel.SettingsSyncViewModel
 
@@ -139,9 +141,20 @@ private fun OneBookNavRoot(app: OneBookApplication) {
                 viewModel = pipelineViewModel,
                 onOpenWizard = { navController.navigate(AppRoute.PermissionWizard) },
                 onOpenSettingsSync = { navController.navigate(AppRoute.SyncAndSettings) },
+                onOpenDashboard = { navController.navigate(AppRoute.Dashboard) },
                 onOpenRecord = { doctype, docname ->
                     navController.navigate(AppRoute.RecordDetail(doctype, docname))
                 }
+            )
+        }
+
+        composable<AppRoute.Dashboard> {
+            val dashboardViewModel: DashboardViewModel = viewModel(
+                factory = DashboardViewModel.Factory(app.repository)
+            )
+            DashboardScreen(
+                viewModel = dashboardViewModel,
+                onBack = { navController.popBackStack() }
             )
         }
 

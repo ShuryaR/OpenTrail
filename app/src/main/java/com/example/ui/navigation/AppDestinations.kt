@@ -19,6 +19,9 @@ sealed interface AppRoute {
     ) : AppRoute
 
     @Serializable
+    data object Dashboard : AppRoute
+
+    @Serializable
     data object SyncAndSettings : AppRoute
 }
 

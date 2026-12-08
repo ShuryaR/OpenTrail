@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.dashboard.DashboardPeriod
+import com.example.dashboard.goalTarget
 import com.example.dashboard.periodWindows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -59,5 +60,12 @@ class PeriodsTest {
         val w = periodWindows(DashboardPeriod.TODAY, ms(2026, 12, 8, 15), tz)
         assertTrue(w.current.contains(w.current.startMs))
         assertTrue(!w.current.contains(w.current.endMs))
+    }
+
+    @Test fun goalTargetScalesWithDaysElapsed() {
+        assertEquals(50, goalTarget(DashboardPeriod.TODAY, 50, ms(2026, 12, 8, 15), tz))
+        assertEquals(150, goalTarget(DashboardPeriod.WEEK, 50, ms(2026, 12, 9, 10), tz))   // Mon, Tue, Wed
+        assertEquals(400, goalTarget(DashboardPeriod.MONTH, 50, ms(2026, 12, 8, 9), tz))   // 8 days so far
+        assertEquals(50, goalTarget(DashboardPeriod.MONTH, 50, ms(2026, 12, 1), tz))       // first instant counts day one
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -59,7 +60,8 @@ fun CompactTopBar(
     onHealthClick: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenDashboard: () -> Unit = {}
 ) {
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier) {
         Row(
@@ -119,6 +121,9 @@ fun CompactTopBar(
                 } else {
                     Icon(Icons.Filled.Refresh, contentDescription = "Sync now. Last synced $lastSyncText")
                 }
+            }
+            IconButton(onClick = onOpenDashboard, modifier = Modifier.testTag("home_dashboard_button")) {
+                Icon(Icons.Filled.Insights, contentDescription = "Open dashboard")
             }
             IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("home_settings_button")) {
                 BadgedBox(badge = { if (pendingSyncCount > 0) Badge { Text("$pendingSyncCount") } }) {
