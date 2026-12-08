@@ -443,6 +443,10 @@ class CrmRepository(
         }
     }
 
+    /** The incoming-call card's data for [rawPhone], from the local cache. */
+    suspend fun callerCardInput(rawPhone: String?): com.example.callercard.CallerCardInput =
+        com.example.callercard.assembleCallerCardInput(rawPhone, leadDao, dealDao, contactDao, callLogDao, taskDao)
+
     suspend fun matchPhoneToCrm(rawPhone: String): CrmMatch? {
         val normalized = PhoneNormalizer.normalize(rawPhone)
         if (normalized.isBlank()) return null

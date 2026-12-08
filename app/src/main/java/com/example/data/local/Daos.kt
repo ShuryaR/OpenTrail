@@ -15,7 +15,7 @@ interface LeadDao {
     @Query("SELECT * FROM leads WHERE name = :name LIMIT 1")
     fun observeByName(name: String): Flow<LeadEntity?>
 
-    @Query("SELECT * FROM leads WHERE normalizedPhone = :normalizedPhone LIMIT 1")
+    @Query("SELECT * FROM leads WHERE normalizedPhone = :normalizedPhone ORDER BY modified DESC LIMIT 1")
     suspend fun findByNormalizedPhone(normalizedPhone: String): LeadEntity?
 
     @Query("SELECT * FROM leads WHERE name = :name LIMIT 1")
@@ -39,7 +39,7 @@ interface DealDao {
     @Query("SELECT * FROM deals WHERE name = :name LIMIT 1")
     fun observeByName(name: String): Flow<DealEntity?>
 
-    @Query("SELECT * FROM deals WHERE normalizedPhone = :normalizedPhone LIMIT 1")
+    @Query("SELECT * FROM deals WHERE normalizedPhone = :normalizedPhone ORDER BY modified DESC LIMIT 1")
     suspend fun findByNormalizedPhone(normalizedPhone: String): DealEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -72,6 +72,12 @@ interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, dueDate ASC")
     fun observeAll(): Flow<List<TaskEntity>>
 
+    @Query(
+        "SELECT * FROM tasks WHERE isCompleted = 0 AND referenceDoctype = :doctype AND referenceDocname = :docname " +
+            "ORDER BY CASE WHEN dueDate = '' THEN 1 ELSE 0 END, dueDate ASC LIMIT 1"
+    )
+    suspend fun nextOpenForRecord(doctype: String, docname: String): TaskEntity?
+
     @Query("UPDATE tasks SET isCompleted = :completed, status = :status WHERE name = :name")
     suspend fun updateCompletion(name: String, completed: Boolean, status: String)
 
@@ -103,6 +109,9 @@ interface CallLogDao {
             "ORDER BY timestampMs DESC"
     )
     fun observeForRecord(doctype: String, docname: String, normalizedPhone: String): Flow<List<CallLogEntity>>
+
+    @Query("SELECT * FROM call_logs WHERE normalizedPhone = :normalizedPhone ORDER BY timestampMs DESC LIMIT 1")
+    suspend fun latestForPhone(normalizedPhone: String): CallLogEntity?
 
     @Query("SELECT * FROM call_logs WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): CallLogEntity?
