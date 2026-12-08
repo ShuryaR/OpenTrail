@@ -159,8 +159,24 @@ private fun OneBookNavRoot(app: OneBookApplication) {
                 onOpenWizard = { navController.navigate(AppRoute.PermissionWizard) },
                 onOpenSettingsSync = { navController.navigate(AppRoute.SyncAndSettings) },
                 onOpenDashboard = { navController.navigate(AppRoute.Dashboard) },
+                onScanCard = { navController.navigate(AppRoute.ScanCard) },
                 onOpenRecord = { doctype, docname ->
                     navController.navigate(AppRoute.RecordDetail(doctype, docname))
+                }
+            )
+        }
+
+        composable<AppRoute.ScanCard> {
+            val scanViewModel: com.example.ui.viewmodel.CardScanViewModel = viewModel(
+                factory = com.example.ui.viewmodel.CardScanViewModel.Factory(app.repository, app)
+            )
+            com.example.ui.screens.CardScanScreen(
+                viewModel = scanViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenRecord = { doctype, docname ->
+                    navController.navigate(AppRoute.RecordDetail(doctype, docname)) {
+                        popUpTo<AppRoute.ScanCard> { inclusive = true }
+                    }
                 }
             )
         }

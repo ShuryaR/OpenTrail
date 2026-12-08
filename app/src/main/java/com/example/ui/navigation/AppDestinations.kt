@@ -22,6 +22,9 @@ sealed interface AppRoute {
     data object Dashboard : AppRoute
 
     @Serializable
+    data object ScanCard : AppRoute
+
+    @Serializable
     data object SyncAndSettings : AppRoute
 }
 

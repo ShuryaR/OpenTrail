@@ -1019,6 +1019,11 @@ class CrmRepository(
         }.getOrElse { RepoResult.Error("Card image was not attached: could not reach Frappe.") }
     }
 
+    suspend fun searchLeadsByName(query: String): List<LeadMatch> = withContext(Dispatchers.IO) {
+        if (query.trim().length < 2) emptyList()
+        else leadDao.searchByName(query.trim(), 20).map { LeadMatch(it.name, it.leadName, it.organization, it.status) }
+    }
+
     /** Leads that may already be this card's owner: same phone first, then a similar name. */
     suspend fun findExistingForCard(card: com.example.cardscan.ScannedCard): List<LeadMatch> = withContext(Dispatchers.IO) {
         val byPhone = card.phones.mapNotNull { leadDao.findByNormalizedPhone(PhoneNormalizer.normalize(it)) }

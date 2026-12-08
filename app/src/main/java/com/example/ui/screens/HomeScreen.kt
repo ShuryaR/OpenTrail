@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.History
@@ -90,7 +91,8 @@ fun HomeScreen(
     onOpenWizard: () -> Unit,
     onOpenSettingsSync: () -> Unit,
     onOpenRecord: (doctype: String, docname: String) -> Unit,
-    onOpenDashboard: () -> Unit = {}
+    onOpenDashboard: () -> Unit = {},
+    onScanCard: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -209,6 +211,15 @@ fun HomeScreen(
                         enter = androidx.compose.animation.scaleIn() + androidx.compose.animation.fadeIn(),
                         exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut()
                     ) {
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.material3.SmallFloatingActionButton(
+                            onClick = onScanCard,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("home_scan_card_fab")
+                        ) {
+                            Icon(imageVector = Icons.Filled.CameraAlt, contentDescription = "Scan visiting card")
+                        }
                         androidx.compose.material3.SmallFloatingActionButton(
                             onClick = { showDialerSheet = true },
                             containerColor = SignalGreen,
@@ -220,6 +231,7 @@ fun HomeScreen(
                                 imageVector = Icons.Filled.Dialpad,
                                 contentDescription = "Open SIM Dialer keypad"
                             )
+                        }
                         }
                     }
                 }
