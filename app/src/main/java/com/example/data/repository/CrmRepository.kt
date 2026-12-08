@@ -1025,6 +1025,50 @@ class CrmRepository(
         }.getOrElse { RepoResult.Error("Card image was not attached: could not reach Frappe.") }
     }
 
+    /** Saves where the agent is now against a lead or deal, as a `Customer Visit` the whole team can see. */
+    suspend fun checkIn(doctype: String, docname: String, draft: com.example.visits.VisitDraft): RepoResult<String> =
+        withContext(Dispatchers.IO) {
+            val session = credentialStore.getAuthSession()
+            if (!session.isAuthenticated) return@withContext RepoResult.Error("Sign in first.")
+            val (_, service) = ensureCsrfService(session)
+            runCatching {
+                val payload = com.example.visits.visitPayload(
+                    doctype, docname, session.loggedInUser,
+                    formatVisitTime(System.currentTimeMillis(), java.util.TimeZone.getDefault()), draft
+                )
+                val resp = service.createResource("Customer Visit", payload)
+                if (resp.isSuccessful) RepoResult.Success(resp.body()?.data?.str("name").orEmpty())
+                else RepoResult.Error(visitErrorText(resp.code(), extractFrappeError(resp.code(), resp.errorBody()?.string())))
+            }.getOrElse { RepoResult.Error("Not saved: could not reach the CRM. Check the connection and try again.") }
+        }
+
+    private val visitFields = "[\"name\",\"reference_doctype\",\"reference_docname\",\"visited_by\",\"visited_at\",\"latitude\",\"longitude\",\"accuracy\",\"note\",\"maps_link\"]"
+
+    suspend fun visitsFor(doctype: String, docname: String): RepoResult<List<com.example.visits.Visit>> =
+        withContext(Dispatchers.IO) {
+            val session = credentialStore.getAuthSession()
+            if (!session.isAuthenticated) return@withContext RepoResult.Error("Sign in first.")
+            val (_, service) = ensureCsrfService(session)
+            runCatching {
+                val filters = "[[\"reference_doctype\",\"=\",\"${esc(doctype)}\"],[\"reference_docname\",\"=\",\"${esc(docname)}\"]]"
+                val resp = service.listResources("Customer Visit", visitFields, 20, 0, "visited_at desc", filters)
+                if (resp.isSuccessful) RepoResult.Success(resp.body()?.data.orEmpty().mapNotNull { com.example.visits.visitFromRow(it) })
+                else RepoResult.Error(visitErrorText(resp.code(), extractFrappeError(resp.code(), resp.errorBody()?.string())))
+            }.getOrElse { RepoResult.Error("Could not reach the CRM.") }
+        }
+
+    suspend fun recentVisits(days: Int = 14): RepoResult<List<com.example.visits.Visit>> = withContext(Dispatchers.IO) {
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext RepoResult.Error("Sign in first.")
+        val (_, service) = ensureCsrfService(session)
+        runCatching {
+            val filters = recentVisitFilters(System.currentTimeMillis(), days, java.util.TimeZone.getDefault())
+            val resp = service.listResources("Customer Visit", visitFields, 200, 0, "visited_at desc", filters)
+            if (resp.isSuccessful) RepoResult.Success(resp.body()?.data.orEmpty().mapNotNull { com.example.visits.visitFromRow(it) })
+            else RepoResult.Error(visitErrorText(resp.code(), extractFrappeError(resp.code(), resp.errorBody()?.string())))
+        }.getOrElse { RepoResult.Error("Could not reach the CRM.") }
+    }
+
     suspend fun searchLeadsByName(query: String): List<LeadMatch> = withContext(Dispatchers.IO) {
         if (query.trim().length < 2) emptyList()
         else leadDao.searchByName(query.trim(), 20).map { LeadMatch(it.name, it.leadName, it.organization, it.status) }
@@ -1357,6 +1401,17 @@ class CrmRepository(
             rawPhone.none { it == '*' || it == '#' } && PhoneNormalizer.toDialable(rawPhone).count { it.isDigit() } >= 8
 
         /** The lead created for a ringing number nobody has a record for: named after the number, to rename later. */
+        private fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
+
+        internal fun formatVisitTime(ms: Long, zone: java.util.TimeZone): String =
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = zone }.format(Date(ms))
+
+        internal fun visitErrorText(code: Int, detail: String): String =
+            if (code == 403 || code == 404) "Visits are not set up in the CRM yet." else "Could not save the visit ($detail)."
+
+        internal fun recentVisitFilters(nowMs: Long, days: Int, zone: java.util.TimeZone): String =
+            "[[\"visited_at\",\">=\",\"${formatVisitTime(nowMs - days * 86_400_000L, zone)}\"]]"
+
         internal fun cardImageFileName(leadName: String, index: Int): String =
             "card-${leadName.replace(Regex("[^A-Za-z0-9-]+"), "-")}-${index + 1}.jpg"
 
