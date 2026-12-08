@@ -94,7 +94,7 @@ fun CardScanScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 state.photos.forEach { file ->
                     val bmp = remember(file) {
-                        BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 8 })
+                        thumbnailOf(file)
                     }
                     if (bmp != null) Image(bmp.asImageBitmap(), contentDescription = "Card photo", modifier = Modifier.height(72.dp))
                 }
@@ -160,8 +160,25 @@ fun CardScanScreen(
                     }
                 )
             }
+            androidx.compose.foundation.layout.Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+/** A small preview turned upright using the photo's orientation tag, which cameras write instead of rotating pixels. */
+private fun thumbnailOf(file: File): android.graphics.Bitmap? {
+    val bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 8 }) ?: return null
+    val degrees = runCatching {
+        when (android.media.ExifInterface(file.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+    }.getOrDefault(0f)
+    if (degrees == 0f) return bmp
+    val m = android.graphics.Matrix().apply { postRotate(degrees) }
+    return android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
 }
 
 @Composable

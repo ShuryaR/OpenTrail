@@ -39,6 +39,29 @@ class CardParserTest {
         assertEquals("a@b.com", c.email); assertEquals("https://x.in", c.website)
     }
 
+    @Test fun emailWithStrayOcrSpacesIsRepaired() {
+        val c = parseCardText("Priya Raghavan\npriya @ sunrisemedicals. in")
+        assertEquals("priya@sunrisemedicals.in", c.email)
+        assertEquals("Priya", c.firstName)
+    }
+
+    @Test fun addressLinesAreNotTakenAsAName() {
+        val c = parseCardText("Near Gokulam Speciality\nNo 12, Anna Nagar Main Road\nChennai 600040\nKumar S\nSNR Gas Agency")
+        assertEquals("Kumar", c.firstName); assertEquals("S", c.lastName)
+        assertEquals("SNR Gas Agency", c.company)
+    }
+
+    @Test fun trailingPunctuationIsTrimmed() {
+        val c = parseCardText("Kumar\nCity Hospital,")
+        assertEquals("City Hospital", c.company)
+    }
+
+    @Test fun nameNextToTheTitleBeatsAnEarlierTagline() {
+        val c = parseCardText("The Global Green Export\nSNR TRADERS\nA. Sukanya\nProprietor\n877 893 2613")
+        assertEquals("A.", c.firstName); assertEquals("Sukanya", c.lastName)
+        assertEquals("SNR TRADERS", c.company); assertEquals("Proprietor", c.jobTitle)
+    }
+
     @Test fun emptyTextGivesEmptyCard() {
         assertEquals(ScannedCard(), parseCardText(""))
     }
