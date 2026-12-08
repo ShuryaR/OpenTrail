@@ -331,6 +331,14 @@ class CrmRepository(
             // If either fetch failed, keep the cache as it is rather than wiping it.
             if (asCaller != null && asReceiver != null) {
                 val ownRows = (asCaller + asReceiver).distinctBy { it.str("name") }
+                // Outcome and note text live in the FCRM Note each call links to; keep them on the phone so the
+                // call card and history can show them. If notes cannot be read, calls import without them.
+                val notesByName = runCatching {
+                    listAllPagedResult(
+                        service, "FCRM Note", "[\"name\",\"title\",\"content\"]",
+                        dashboardFilters("creation", since, "owner", me), fallbackDoctype = "CRM Note"
+                    )?.rows.orEmpty().associateBy { it.str("name") }
+                }.getOrDefault(emptyMap())
                 val remoteLogs = ownRows.mapNotNull { row ->
                     val docName = row.str("name")
                     if (docName.isBlank()) return@mapNotNull null
@@ -340,6 +348,9 @@ class CrmRepository(
                     val num = if (type.equals("Incoming", true)) caller else receiver.ifBlank { caller }
                     // Server rows carry no display name: resolve it from the CRM cache refreshed above.
                     val match = matchPhoneToCrm(num)
+                    val parsedNote = notesByName[row.str("note")]?.let {
+                        com.example.callercard.parseNoteContent(it.str("title"), it.str("content"))
+                    }
                     CallLogEntity(
                         frappeDocName = docName,
                         phoneNumber = num,
@@ -358,7 +369,8 @@ class CrmRepository(
                         referenceDocname = row.str("reference_docname").ifBlank { null } ?: match?.docname,
                         matchedName = match?.displayName,
                         matchedCompany = match?.company,
-                        note = row.str("note").ifBlank { null },
+                        disposition = parsedNote?.outcome?.takeIf { it != com.example.dashboard.Outcome.NONE }?.label,
+                        note = parsedNote?.text?.ifBlank { null },
                         syncStatus = SyncStatus.SYNCED.name
                     )
                 }
