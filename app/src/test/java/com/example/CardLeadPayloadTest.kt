@@ -19,7 +19,8 @@ class CardLeadPayloadTest {
         assertEquals("+919876543210", p["mobile_no"]); assertEquals("anu@velantis.in", p["email"])
         assertEquals("Velantis Dermatology", p["organization"]); assertEquals("Senior Dermatologist", p["job_title"])
         assertEquals("www.velantis.in", p["website"])
-        assertEquals("Visiting card", p["source"]); assertEquals("New", p["status"])
+        assertFalse(p.containsKey("source")) // "Visiting card" is not a CRM Lead Source on the live CRM
+        assertEquals("New", p["status"])
         assertFalse(p.containsKey("phone"))
     }
 

@@ -66,7 +66,13 @@ data class CrmMatch(
 )
 
 /** A lead that may be the owner of a scanned card. */
-data class LeadMatch(val name: String, val displayName: String, val company: String, val status: String)
+data class LeadMatch(
+    val name: String, val displayName: String, val company: String, val status: String,
+    val doctype: String = "CRM Lead"
+)
+
+/** The record a scanned card ended up on; [existing] means it was already in the CRM and nothing was created. */
+data class CardLead(val doctype: String, val name: String, val displayName: String, val existing: Boolean)
 
 sealed class RepoResult<out T> {
     data class Success<T>(val data: T) : RepoResult<T>()
@@ -1002,7 +1008,7 @@ class CrmRepository(
     }
 
     /** Attaches one photo of a card to a lead as a private file. A failure is reported, never hidden. */
-    suspend fun uploadCardImage(leadName: String, file: File, index: Int): RepoResult<Unit> = withContext(Dispatchers.IO) {
+    suspend fun uploadCardImage(leadName: String, file: File, index: Int, doctype: String = "CRM Lead"): RepoResult<Unit> = withContext(Dispatchers.IO) {
         if (!file.exists() || file.length() == 0L) return@withContext RepoResult.Error("Card image was not attached: photo is missing.")
         val session = credentialStore.getAuthSession()
         if (!session.isAuthenticated) return@withContext RepoResult.Error("Card image was not attached: sign in first.")
@@ -1011,7 +1017,7 @@ class CrmRepository(
             val filePart = MultipartBody.Part.createFormData(
                 "file", cardImageFileName(leadName, index), file.asRequestBody("image/jpeg".toMediaTypeOrNull())
             )
-            val parts = listOf(filePart) + recordUploadFields("CRM Lead", leadName)
+            val parts = listOf(filePart) + recordUploadFields(doctype, leadName)
                 .map { (k, v) -> MultipartBody.Part.createFormData(k, v) }
             val resp = service.uploadPrivateFile(parts)
             if (resp.isSuccessful) RepoResult.Success(Unit)
@@ -1036,13 +1042,17 @@ class CrmRepository(
      * Creates a lead from a reviewed card. A number that already belongs to a lead or deal returns that record
      * instead of a duplicate. Numbers beyond the first two are kept in a note on the new lead.
      */
-    suspend fun createLeadFromCard(card: com.example.cardscan.ScannedCard): RepoResult<String> = withContext(Dispatchers.IO) {
+    suspend fun createLeadFromCard(card: com.example.cardscan.ScannedCard): RepoResult<CardLead> = withContext(Dispatchers.IO) {
         if (!canCreateLeadFromCard(card)) return@withContext RepoResult.Error("Add a name or company first.")
         for (phone in card.phones) {
             val normalized = PhoneNormalizer.normalize(phone)
             if (normalized.isBlank()) continue
-            dealDao.findByNormalizedPhone(normalized)?.let { return@withContext RepoResult.Success(it.name) }
-            leadDao.findByNormalizedPhone(normalized)?.let { return@withContext RepoResult.Success(it.name) }
+            dealDao.findByNormalizedPhone(normalized)?.let {
+                return@withContext RepoResult.Success(CardLead("CRM Deal", it.name, it.dealTitle.ifBlank { it.name }, existing = true))
+            }
+            leadDao.findByNormalizedPhone(normalized)?.let {
+                return@withContext RepoResult.Success(CardLead("CRM Lead", it.name, it.leadName.ifBlank { it.name }, existing = true))
+            }
         }
         val session = credentialStore.getAuthSession()
         if (!session.isAuthenticated) return@withContext RepoResult.Error("Sign in first.")
@@ -1067,15 +1077,17 @@ class CrmRepository(
                         organization = card.company, status = "New", email = card.email,
                         phone = payload["phone"] as? String ?: "", mobileNo = mobile,
                         normalizedPhone = PhoneNormalizer.normalize(mobile),
-                        source = "Visiting card", lastNote = "", modified = ""
+                        source = "", lastNote = "", modified = ""
                     )
                 )
             )
             if (card.phones.size > 2) {
                 addNoteToRecord("CRM Lead", docname, "Other numbers on card", card.phones.drop(2).joinToString(", "))
             }
-            RepoResult.Success(docname)
-        }.getOrElse { RepoResult.Error("Could not reach Frappe to create the lead.") }
+            RepoResult.Success(
+                CardLead("CRM Lead", docname, listOf(card.firstName, card.lastName).filter { it.isNotBlank() }.joinToString(" ").ifBlank { card.company }, existing = false)
+            )
+        }.getOrElse { RepoResult.Error("Not saved: could not reach the CRM. Check the connection and tap Create lead again.") }
     }
 
     suspend fun createLeadFromCall(callLogId: Long, fullName: String): RepoResult<String> = withContext(Dispatchers.IO) {
@@ -1365,7 +1377,6 @@ class CrmRepository(
             if (card.company.isNotBlank()) put("organization", card.company.trim())
             if (card.jobTitle.isNotBlank()) put("job_title", card.jobTitle.trim())
             if (card.website.isNotBlank()) put("website", card.website.trim())
-            put("source", "Visiting card")
             put("status", "New")
         }
 
