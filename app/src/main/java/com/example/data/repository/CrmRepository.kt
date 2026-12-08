@@ -958,6 +958,41 @@ class CrmRepository(
     }
 
     /** Creates a CRM Lead for an unknown caller and links the call to it. */
+    /**
+     * Creates a lead for a number nobody has a record for, e.g. from the incoming-call card. Returns the
+     * lead's name. If the number already matches a lead or deal that record is returned instead of a duplicate.
+     */
+    suspend fun createLeadFromNumber(rawPhone: String): RepoResult<String> = withContext(Dispatchers.IO) {
+        if (!canCreateLeadFor(rawPhone)) return@withContext RepoResult.Error("That number cannot be saved as a lead.")
+        val normalized = PhoneNormalizer.normalize(rawPhone)
+        dealDao.findByNormalizedPhone(normalized)?.let { return@withContext RepoResult.Success(it.name) }
+        leadDao.findByNormalizedPhone(normalized)?.let { return@withContext RepoResult.Success(it.name) }
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext RepoResult.Error("Sign in first.")
+        val (_, service) = ensureCsrfService(session)
+        runCatching {
+            val payload = leadPayloadForNumber(rawPhone)
+            val resp = service.createResource("CRM Lead", payload)
+            if (!resp.isSuccessful) {
+                return@withContext RepoResult.Error(
+                    "Could not create lead (${extractFrappeError(resp.code(), resp.errorBody()?.string())})."
+                )
+            }
+            val docname = resp.body()?.data?.str("name").orEmpty()
+            if (docname.isBlank()) return@withContext RepoResult.Error("CRM did not return a lead id.")
+            leadDao.upsertAll(
+                listOf(
+                    LeadEntity(
+                        name = docname, leadName = payload.getValue("first_name") as String, organization = "",
+                        status = "New", email = "", phone = "", mobileNo = payload.getValue("mobile_no") as String,
+                        normalizedPhone = normalized, source = "", lastNote = "", modified = ""
+                    )
+                )
+            )
+            RepoResult.Success(docname)
+        }.getOrElse { RepoResult.Error("Could not reach Frappe to create the lead.") }
+    }
+
     suspend fun createLeadFromCall(callLogId: Long, fullName: String): RepoResult<String> = withContext(Dispatchers.IO) {
         val log = callLogDao.getById(callLogId) ?: return@withContext RepoResult.Error("Call not found.")
         val session = credentialStore.getAuthSession()
@@ -1219,6 +1254,17 @@ class CrmRepository(
             if (ownerField != null && owner != null) clauses += "[\"${esc(ownerField)}\",\"=\",\"${esc(owner)}\"]"
             return clauses.joinToString(",", "[", "]")
         }
+
+        /** A number can become a lead when it is a real phone number: not a USSD code and at least 8 digits. */
+        internal fun canCreateLeadFor(rawPhone: String): Boolean =
+            rawPhone.none { it == '*' || it == '#' } && PhoneNormalizer.toDialable(rawPhone).count { it.isDigit() } >= 8
+
+        /** The lead created for a ringing number nobody has a record for: named after the number, to rename later. */
+        internal fun leadPayloadForNumber(rawPhone: String): Map<String, Any?> = mapOf(
+            "first_name" to PhoneNormalizer.formatDisplay(PhoneNormalizer.toDialable(rawPhone)),
+            "mobile_no" to PhoneNormalizer.toDialable(rawPhone),
+            "status" to "New"
+        )
 
         internal fun ownCallLogFilters(field: String, user: String, sinceDate: String): String {
             fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
