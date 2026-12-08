@@ -1,0 +1,43 @@
+package com.example.dashboard
+
+import com.example.data.remote.str
+import com.example.data.remote.integer
+
+/** Everything the dashboard is computed from. Held in memory; never stored. */
+data class DashboardData(
+    val calls: List<DashCall>,
+    val leads: List<DashRecord>,
+    val deals: List<DashRecord>,
+    val loadedAtMs: Long
+)
+
+/**
+ * A CRM Call Log row as a [DashCall], or null when it has neither a name nor an id. Outgoing calls
+ * belong to the `caller`, incoming ones to the `receiver`, and either falls back to the row's owner.
+ */
+fun dashCallFromRow(row: Map<String, Any?>, timestampMs: Long): DashCall? {
+    val id = row.str("id").ifBlank { row.str("name") }
+    if (id.isBlank()) return null
+    val incoming = row.str("type").equals("Incoming", ignoreCase = true)
+    val agent = (if (incoming) row.str("receiver") else row.str("caller"))
+        .ifBlank { row.str("owner") }
+    val status = row.str("status")
+    return DashCall(
+        id = id,
+        agent = agent,
+        timestampMs = timestampMs,
+        outgoing = !incoming,
+        missed = incoming && status.equals("No Answer", ignoreCase = true),
+        durationSeconds = row.integer("duration"),
+        status = status,
+        outcome = outcomeOf(null, row.str("note"))
+    )
+}
+
+/** A lead or deal row as a [DashRecord] owned by [ownerField], falling back to the row's owner. */
+fun dashRecordFromRow(row: Map<String, Any?>, ownerField: String, createdMs: Long): DashRecord =
+    DashRecord(agent = row.str(ownerField).ifBlank { row.str("owner") }, createdMs = createdMs)
+
+/** Managers are users with the Sales Manager or System Manager role. */
+fun isManagerRole(roles: List<String>): Boolean =
+    roles.any { it.equals("Sales Manager", ignoreCase = true) || it.equals("System Manager", ignoreCase = true) }

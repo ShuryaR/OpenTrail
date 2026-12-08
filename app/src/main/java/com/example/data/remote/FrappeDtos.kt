@@ -9,6 +9,11 @@ data class FrappeMessageResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class FrappeRolesResponse(
+    @param:Json(name = "message") val message: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class FrappeListEnvelope(
     @param:Json(name = "data") val data: List<Map<String, Any?>> = emptyList()
 )

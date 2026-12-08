@@ -111,6 +111,9 @@ interface CallLogDao {
     @Query("UPDATE call_logs SET syncStatus = 'PENDING' WHERE syncStatus = 'SYNCING'")
     suspend fun resetStuckSyncing()
 
+    @Query("SELECT * FROM call_logs WHERE syncStatus IN ('PENDING', 'FAILED', 'SYNCING')")
+    suspend fun getNotYetSynced(): List<CallLogEntity>
+
     @Query("SELECT * FROM call_logs WHERE syncStatus IN ('PENDING', 'FAILED') ORDER BY timestampMs ASC")
     suspend fun getUploadQueue(): List<CallLogEntity>
 

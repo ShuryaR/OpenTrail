@@ -7,6 +7,12 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.dashboard.DashCall
+import com.example.dashboard.DashboardData
+import com.example.dashboard.dashCallFromRow
+import com.example.dashboard.dashRecordFromRow
+import com.example.dashboard.isManagerRole
+import com.example.dashboard.outcomeOf
 import com.example.data.local.AppDatabase
 import com.example.data.local.AuthMode
 import com.example.data.local.AuthSession
@@ -31,6 +37,8 @@ import com.example.data.remote.str
 import com.example.util.PhoneNormalizer
 import com.example.worker.CallSyncWorker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -986,6 +994,83 @@ class CrmRepository(
      * Safety net: every 15 minutes, while online, upload anything still waiting. Without it a run of
      * failures can push the one-off retry hours into the future (WorkManager backoff reaches 5 h).
      */
+    /** True when the signed-in user has a manager role. Any failure means "not a manager". */
+    suspend fun fetchIsManager(): Boolean = withContext(Dispatchers.IO) {
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext false
+        runCatching {
+            val resp = FrappeClientFactory.createService(session).getRoles()
+            resp.isSuccessful && isManagerRole(resp.body()?.message.orEmpty())
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Calls, leads and deals created since [sinceMs] for the dashboard. With [teamWide] false only the
+     * signed-in user's rows are fetched; true fetches every agent's. The user's calls that have not
+     * been uploaded yet are added from the phone.
+     */
+    suspend fun fetchDashboardData(sinceMs: Long, teamWide: Boolean): RepoResult<DashboardData> =
+        withContext(Dispatchers.IO) {
+            val session = credentialStore.getAuthSession()
+            if (!session.isAuthenticated) return@withContext RepoResult.Error("Not authenticated.")
+            val me = session.loggedInUser.trim()
+            if (!teamWide && me.isBlank()) return@withContext RepoResult.Error("Signed-in user is unknown.")
+            val service = FrappeClientFactory.createService(session)
+            val since = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(sinceMs))
+            runCatching {
+                coroutineScope {
+                    val callRows = async {
+                        if (teamWide) listAllPaged(service, "CRM Call Log", orderBy = "creation desc",
+                            filters = dashboardFilters("creation", since))
+                        else {
+                            val asCaller = listAllPaged(service, "CRM Call Log", orderBy = "creation desc",
+                                filters = ownCallLogFilters("caller", me, since))
+                            val asReceiver = listAllPaged(service, "CRM Call Log", orderBy = "creation desc",
+                                filters = ownCallLogFilters("receiver", me, since))
+                            if (asCaller == null || asReceiver == null) null else asCaller + asReceiver
+                        }
+                    }
+                    val leadRows = async {
+                        listAllPaged(service, "CRM Lead", orderBy = "creation desc", fallbackDoctype = "Lead",
+                            fallbackOrderBy = "creation desc",
+                            filters = dashboardFilters("creation", since, if (teamWide) null else "lead_owner", if (teamWide) null else me))
+                    }
+                    val dealRows = async {
+                        listAllPaged(service, "CRM Deal", orderBy = "creation desc", fallbackDoctype = "Opportunity",
+                            fallbackOrderBy = "creation desc",
+                            filters = dashboardFilters("creation", since, if (teamWide) null else "deal_owner", if (teamWide) null else me))
+                    }
+                    val calls = callRows.await() ?: return@coroutineScope RepoResult.Error("Could not load call logs.")
+                    val remoteCalls = calls.mapNotNull { dashCallFromRow(it, parseFrappeDate(it.str("creation", "start_time"))) }
+                    val localCalls = if (me.isBlank()) emptyList() else callLogDao.getNotYetSynced().map { item ->
+                        val direction = runCatching { CallDirection.valueOf(item.direction) }.getOrDefault(CallDirection.OUTGOING)
+                        DashCall(
+                            id = "onebook-${item.id}-${item.timestampMs}",
+                            agent = me,
+                            timestampMs = item.timestampMs,
+                            outgoing = direction == CallDirection.OUTGOING,
+                            missed = direction == CallDirection.MISSED,
+                            durationSeconds = item.durationSeconds,
+                            status = callLogStatus(direction, item.durationSeconds),
+                            outcome = outcomeOf(item.disposition, item.note)
+                        )
+                    }
+                    RepoResult.Success(
+                        DashboardData(
+                            calls = remoteCalls + localCalls,
+                            leads = leadRows.await().orEmpty().map {
+                                dashRecordFromRow(it, "lead_owner", parseFrappeDate(it.str("creation")))
+                            },
+                            deals = dealRows.await().orEmpty().map {
+                                dashRecordFromRow(it, "deal_owner", parseFrappeDate(it.str("creation")))
+                            },
+                            loadedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }.getOrElse { RepoResult.Error(it.localizedMessage ?: "Could not load the dashboard.") }
+        }
+
     fun schedulePeriodicSync() {
         val request = androidx.work.PeriodicWorkRequestBuilder<CallSyncWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -1039,6 +1124,18 @@ class CrmRepository(
          * Frappe `filters` JSON for one rep's calls on one side of the call ("caller" or "receiver")
          * since [sinceDate] (yyyy-MM-dd). [user] is a Frappe user id, usually an email.
          */
+        internal fun dashboardFilters(
+            dateField: String,
+            sinceDate: String,
+            ownerField: String? = null,
+            owner: String? = null
+        ): String {
+            fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
+            val clauses = mutableListOf("[\"${esc(dateField)}\",\">=\",\"${esc(sinceDate)}\"]")
+            if (ownerField != null && owner != null) clauses += "[\"${esc(ownerField)}\",\"=\",\"${esc(owner)}\"]"
+            return clauses.joinToString(",", "[", "]")
+        }
+
         internal fun ownCallLogFilters(field: String, user: String, sinceDate: String): String {
             fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
             return "[[\"${esc(field)}\",\"=\",\"${esc(user)}\"],[\"creation\",\">=\",\"${esc(sinceDate)}\"]]"
