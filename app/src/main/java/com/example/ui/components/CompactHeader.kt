@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -61,7 +62,8 @@ fun CompactTopBar(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenDashboard: () -> Unit = {}
+    onOpenDashboard: () -> Unit = {},
+    onOpenVisits: () -> Unit = {}
 ) {
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier) {
         Row(
@@ -121,6 +123,9 @@ fun CompactTopBar(
                 } else {
                     Icon(Icons.Filled.Refresh, contentDescription = "Sync now. Last synced $lastSyncText")
                 }
+            }
+            IconButton(onClick = onOpenVisits, modifier = Modifier.testTag("home_visits_button")) {
+                Icon(Icons.Filled.Place, contentDescription = "Open visits and route planner")
             }
             IconButton(onClick = onOpenDashboard, modifier = Modifier.testTag("home_dashboard_button")) {
                 Icon(Icons.Filled.Insights, contentDescription = "Open dashboard")

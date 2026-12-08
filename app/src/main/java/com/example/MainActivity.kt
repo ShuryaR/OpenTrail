@@ -160,9 +160,21 @@ private fun OneBookNavRoot(app: OneBookApplication) {
                 onOpenSettingsSync = { navController.navigate(AppRoute.SyncAndSettings) },
                 onOpenDashboard = { navController.navigate(AppRoute.Dashboard) },
                 onScanCard = { navController.navigate(AppRoute.ScanCard) },
+                onOpenVisits = { navController.navigate(AppRoute.Visits) },
                 onOpenRecord = { doctype, docname ->
                     navController.navigate(AppRoute.RecordDetail(doctype, docname))
                 }
+            )
+        }
+
+        composable<AppRoute.Visits> {
+            val visitsViewModel: com.example.ui.viewmodel.VisitsViewModel = viewModel(
+                factory = com.example.ui.viewmodel.VisitsViewModel.Factory(app.repository, app)
+            )
+            com.example.ui.screens.VisitsScreen(
+                viewModel = visitsViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenRecord = { doctype, docname -> navController.navigate(AppRoute.RecordDetail(doctype, docname)) }
             )
         }
 
