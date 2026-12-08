@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,9 +60,15 @@ fun changeWords(current: Int, previous: Int): String = when (changeLabel(current
     else -> if (current > previous) "up ${current - previous}" else "down ${previous - current}"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PeriodChips(selected: DashboardPeriod, onSelect: (DashboardPeriod) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // A flow row, so the chips wrap onto a second line at large text sizes instead of squeezing.
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         DashboardPeriod.entries.forEach { period ->
             FilterChip(
                 selected = period == selected,
@@ -86,8 +94,8 @@ fun GoalRing(done: Int, target: Int, caption: String, modifier: Modifier = Modif
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(96.dp)) {
-            Canvas(Modifier.size(96.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(120.dp)) {
+            Canvas(Modifier.size(120.dp)) {
                 val stroke = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
                 val inset = stroke.width / 2
                 val arcSize = Size(size.width - stroke.width, size.height - stroke.width)
@@ -96,7 +104,8 @@ fun GoalRing(done: Int, target: Int, caption: String, modifier: Modifier = Modif
             }
             Text(
                 "$done/$safeTarget",
-                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                maxLines = 1,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clearAndSetSemantics { }
             )
@@ -115,9 +124,9 @@ fun FunnelCard(stats: AgentStats, modifier: Modifier = Modifier) {
     val c = stats.current
     val p = stats.previous
     val rows = listOf(
-        FunnelRow("Calls made", c.callsMade, p.callsMade),
-        FunnelRow("Picked up", c.pickedUp, p.pickedUp),
-        FunnelRow("Conversations", c.conversations, p.conversations),
+        FunnelRow("Outgoing calls", c.callsMade, p.callsMade),
+        FunnelRow("Outgoing picked up", c.pickedUp, p.pickedUp),
+        FunnelRow("Conversations (in + out)", c.conversations, p.conversations),
         FunnelRow("Interested", c.outcomes[Outcome.INTERESTED] ?: 0, p.outcomes[Outcome.INTERESTED] ?: 0),
         FunnelRow("Leads", c.leads, p.leads),
         FunnelRow("Deals", c.deals, p.deals)
@@ -225,8 +234,8 @@ fun TeamTable(
 ) {
     SectionCard(modifier.testTag("dashboard_team_table")) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            Text("Agent", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1.6f))
-            listOf("Calls", "Conv.", "Intr.", "Leads", "Deals").forEach {
+            Text("Agent", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(2.6f))
+            listOf("Out", "Conv", "Intr", "Leads", "Deals").forEach {
                 Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
             }
         }
@@ -239,12 +248,12 @@ fun TeamTable(
                     .heightIn(min = 48.dp)
                     .clickable(onClickLabel = "Open $name") { onSelect(a.agent) }
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "$name: ${c.callsMade} calls, ${c.conversations} conversations, " +
+                        contentDescription = "$name: ${c.callsMade} outgoing calls, ${c.conversations} conversations, " +
                             "${c.outcomes[Outcome.INTERESTED] ?: 0} interested, ${c.leads} leads, ${c.deals} deals"
                     },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1.6f))
+                Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(2.6f))
                 listOf(c.callsMade, c.conversations, c.outcomes[Outcome.INTERESTED] ?: 0, c.leads, c.deals).forEach {
                     Text("$it", style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono), modifier = Modifier.weight(1f))
                 }
