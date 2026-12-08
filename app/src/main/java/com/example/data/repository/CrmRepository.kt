@@ -65,6 +65,9 @@ data class CrmMatch(
     val lastNote: String
 )
 
+/** A lead that may be the owner of a scanned card. */
+data class LeadMatch(val name: String, val displayName: String, val company: String, val status: String)
+
 sealed class RepoResult<out T> {
     data class Success<T>(val data: T) : RepoResult<T>()
     data class Error(val message: String) : RepoResult<Nothing>()
@@ -998,6 +1001,60 @@ class CrmRepository(
         }.getOrElse { RepoResult.Error("Could not reach Frappe to create the lead.") }
     }
 
+    /** Leads that may already be this card's owner: same phone first, then a similar name. */
+    suspend fun findExistingForCard(card: com.example.cardscan.ScannedCard): List<LeadMatch> = withContext(Dispatchers.IO) {
+        val byPhone = card.phones.mapNotNull { leadDao.findByNormalizedPhone(PhoneNormalizer.normalize(it)) }
+        val fullName = listOf(card.firstName, card.lastName).filter { it.isNotBlank() }.joinToString(" ")
+        val byName = if (fullName.length >= 3) leadDao.searchByName(fullName, 5) else emptyList()
+        (byPhone + byName).distinctBy { it.name }.map { LeadMatch(it.name, it.leadName, it.organization, it.status) }
+    }
+
+    /**
+     * Creates a lead from a reviewed card. A number that already belongs to a lead or deal returns that record
+     * instead of a duplicate. Numbers beyond the first two are kept in a note on the new lead.
+     */
+    suspend fun createLeadFromCard(card: com.example.cardscan.ScannedCard): RepoResult<String> = withContext(Dispatchers.IO) {
+        if (!canCreateLeadFromCard(card)) return@withContext RepoResult.Error("Add a name or company first.")
+        for (phone in card.phones) {
+            val normalized = PhoneNormalizer.normalize(phone)
+            if (normalized.isBlank()) continue
+            dealDao.findByNormalizedPhone(normalized)?.let { return@withContext RepoResult.Success(it.name) }
+            leadDao.findByNormalizedPhone(normalized)?.let { return@withContext RepoResult.Success(it.name) }
+        }
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext RepoResult.Error("Sign in first.")
+        val (_, service) = ensureCsrfService(session)
+        runCatching {
+            val payload = leadPayloadForCard(card)
+            val resp = service.createResource("CRM Lead", payload)
+            if (!resp.isSuccessful) {
+                return@withContext RepoResult.Error(
+                    "Could not create lead (${extractFrappeError(resp.code(), resp.errorBody()?.string())})."
+                )
+            }
+            val docname = resp.body()?.data?.str("name").orEmpty()
+            if (docname.isBlank()) return@withContext RepoResult.Error("CRM did not return a lead id.")
+            val mobile = payload["mobile_no"] as? String ?: ""
+            leadDao.upsertAll(
+                listOf(
+                    LeadEntity(
+                        name = docname,
+                        leadName = listOf(card.firstName, card.lastName).filter { it.isNotBlank() }.joinToString(" ")
+                            .ifBlank { card.company },
+                        organization = card.company, status = "New", email = card.email,
+                        phone = payload["phone"] as? String ?: "", mobileNo = mobile,
+                        normalizedPhone = PhoneNormalizer.normalize(mobile),
+                        source = "Visiting card", lastNote = "", modified = ""
+                    )
+                )
+            )
+            if (card.phones.size > 2) {
+                addNoteToRecord("CRM Lead", docname, "Other numbers on card", card.phones.drop(2).joinToString(", "))
+            }
+            RepoResult.Success(docname)
+        }.getOrElse { RepoResult.Error("Could not reach Frappe to create the lead.") }
+    }
+
     suspend fun createLeadFromCall(callLogId: Long, fullName: String): RepoResult<String> = withContext(Dispatchers.IO) {
         val log = callLogDao.getById(callLogId) ?: return@withContext RepoResult.Error("Call not found.")
         val session = credentialStore.getAuthSession()
@@ -1265,6 +1322,24 @@ class CrmRepository(
             rawPhone.none { it == '*' || it == '#' } && PhoneNormalizer.toDialable(rawPhone).count { it.isDigit() } >= 8
 
         /** The lead created for a ringing number nobody has a record for: named after the number, to rename later. */
+        internal fun canCreateLeadFromCard(card: com.example.cardscan.ScannedCard): Boolean =
+            card.firstName.isNotBlank() || card.company.isNotBlank()
+
+        /** The lead made from a reviewed visiting card; blank fields are left out so the CRM keeps its defaults. */
+        internal fun leadPayloadForCard(card: com.example.cardscan.ScannedCard): Map<String, Any?> = buildMap {
+            if (card.firstName.isNotBlank()) put("first_name", card.firstName.trim())
+            else put("first_name", card.company.trim())
+            if (card.lastName.isNotBlank()) put("last_name", card.lastName.trim())
+            card.phones.getOrNull(0)?.let { put("mobile_no", PhoneNormalizer.toDialable(it)) }
+            card.phones.getOrNull(1)?.let { put("phone", PhoneNormalizer.toDialable(it)) }
+            if (card.email.isNotBlank()) put("email", card.email.trim())
+            if (card.company.isNotBlank()) put("organization", card.company.trim())
+            if (card.jobTitle.isNotBlank()) put("job_title", card.jobTitle.trim())
+            if (card.website.isNotBlank()) put("website", card.website.trim())
+            put("source", "Visiting card")
+            put("status", "New")
+        }
+
         internal fun leadPayloadForNumber(rawPhone: String): Map<String, Any?> = mapOf(
             "first_name" to PhoneNormalizer.formatDisplay(PhoneNormalizer.toDialable(rawPhone)),
             "mobile_no" to PhoneNormalizer.toDialable(rawPhone),

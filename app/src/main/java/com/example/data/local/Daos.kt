@@ -21,6 +21,9 @@ interface LeadDao {
     @Query("SELECT * FROM leads WHERE name = :name LIMIT 1")
     suspend fun getByName(name: String): LeadEntity?
 
+    @Query("SELECT * FROM leads WHERE leadName LIKE '%' || :query || '%' COLLATE NOCASE ORDER BY modified DESC LIMIT :limit")
+    suspend fun searchByName(query: String, limit: Int): List<LeadEntity>
+
     @Query("UPDATE leads SET status = :status WHERE name = :name")
     suspend fun updateStatus(name: String, status: String)
 
