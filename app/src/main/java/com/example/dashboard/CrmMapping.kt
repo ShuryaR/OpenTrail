@@ -8,8 +8,16 @@ data class DashboardData(
     val calls: List<DashCall>,
     val leads: List<DashRecord>,
     val deals: List<DashRecord>,
-    val loadedAtMs: Long
+    val loadedAtMs: Long,
+    /** True when some rows could not be read (a page failed or the row cap was hit), so totals may be low. */
+    val partial: Boolean = false
 )
+
+/**
+ * When the call happened: the `start_time` the app writes from the phone's clock, not `creation`,
+ * which is when the row was uploaded (a call made offline on Sunday night syncs on Monday).
+ */
+fun callTimeText(row: Map<String, Any?>): String = row.str("start_time").ifBlank { row.str("creation") }
 
 /**
  * A CRM Call Log row as a [DashCall], or null when it has neither a name nor an id. Outgoing calls

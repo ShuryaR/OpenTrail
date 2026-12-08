@@ -2,6 +2,7 @@ package com.example
 
 import com.example.dashboard.Outcome
 import com.example.dashboard.dashRecordFromRow
+import com.example.dashboard.callTimeText
 import com.example.dashboard.dashCallFromRow
 import com.example.dashboard.isManagerRole
 import com.example.dashboard.rolesFromUserDoc
@@ -79,5 +80,16 @@ class DashboardFiltersTest {
     @Test fun noteDocnameIsNeverParsedAsAnOutcome() {
         val row = mapOf("name" to "C1", "type" to "Outgoing", "note" to "[Interested] pasted")
         assertEquals(Outcome.NONE, dashCallFromRow(row, 1L)!!.outcome)
+    }
+
+    @Test fun callTimeUsesStartTimeNotUploadTime() {
+        assertEquals("2026-12-06 23:50:00", callTimeText(mapOf("start_time" to "2026-12-06 23:50:00", "creation" to "2026-12-07 08:00:00")))
+        assertEquals("2026-12-07 08:00:00", callTimeText(mapOf("creation" to "2026-12-07 08:00:00")))
+    }
+
+    @Test fun leadOwnedByMeButAssignedToSomeoneElseIsNotMine() {
+        // The own view also fetches rows by `owner`; attribution must still follow lead_owner first.
+        val r = dashRecordFromRow(mapOf("lead_owner" to "other@x.com", "owner" to "me@x.com"), "lead_owner", 5L)
+        assertEquals("other@x.com", r.agent)
     }
 }

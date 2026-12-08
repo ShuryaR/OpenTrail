@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.dashboard.DashCall
 import com.example.dashboard.DashboardData
+import com.example.dashboard.callTimeText
 import com.example.dashboard.dashCallFromRow
 import com.example.dashboard.dashRecordFromRow
 import com.example.dashboard.isManagerRole
@@ -1032,9 +1033,30 @@ class CrmRepository(
     }
 
     /**
+     * Like [listAllPaged] but reports whether any rows were left unread, reads only [fields], and
+     * allows a larger [maxRows]; used by the dashboard, which must not present partial data as complete.
+     */
+    private suspend fun listAllPagedResult(
+        service: FrappeApiService,
+        doctype: String,
+        fields: String,
+        filters: String?,
+        fallbackDoctype: String? = null,
+        maxRows: Int = DASHBOARD_MAX_ROWS
+    ): com.example.data.remote.PagedRows? {
+        suspend fun read(dt: String) = com.example.data.remote.fetchAllPages(PAGE_SIZE, maxRows) { start, limit ->
+            val resp = service.listResources(dt, fields = fields, limit = limit, start = start, orderBy = "creation desc", filters = filters)
+            if (resp.isSuccessful) resp.body()?.data.orEmpty() else null
+        }
+        return read(doctype) ?: fallbackDoctype?.let { read(it) }
+    }
+
+    /**
      * Calls, leads and deals created since [sinceMs] for the dashboard. With [teamWide] false only the
-     * signed-in user's rows are fetched; true fetches every agent's. The user's calls that have not
-     * been uploaded yet are added from the phone.
+     * signed-in user's rows are fetched; true fetches every agent's. Both views attribute a row the same
+     * way (see dashCallFromRow / dashRecordFromRow), so an agent sees the same numbers their manager does.
+     * The user's calls that have not been uploaded yet are added from the phone. [DashboardData.partial]
+     * is set when any list could not be read in full.
      */
     suspend fun fetchDashboardData(sinceMs: Long, teamWide: Boolean): RepoResult<DashboardData> =
         withContext(Dispatchers.IO) {
@@ -1046,43 +1068,40 @@ class CrmRepository(
             val since = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(sinceMs))
             runCatching {
                 coroutineScope {
-                    val callRows = async {
-                        if (teamWide) listAllPaged(service, "CRM Call Log", orderBy = "creation desc",
-                            filters = dashboardFilters("creation", since))
-                        else {
-                            val asCaller = listAllPaged(service, "CRM Call Log", orderBy = "creation desc",
-                                filters = ownCallLogFilters("caller", me, since))
-                            val asReceiver = listAllPaged(service, "CRM Call Log", orderBy = "creation desc",
-                                filters = ownCallLogFilters("receiver", me, since))
-                            if (asCaller == null || asReceiver == null) null else asCaller + asReceiver
-                        }
-                    }
-                    val noteRows = async {
-                        // Outcomes live in the title of the note each call links to. If notes cannot be read
-                        // the dashboard still works, with every outcome shown as "No outcome logged".
-                        val resp = runCatching {
-                            listNoteDocs(
-                                service, fields = "[\"name\",\"title\"]",
-                                filters = dashboardFilters("creation", since, if (teamWide) null else "owner", if (teamWide) null else me)
+                    // The own view reads every row the team view would attribute to this user: as caller,
+                    // as receiver, and as plain owner (calls whose caller was never set).
+                    fun ownerFilters(vararg fields: String): List<String?> =
+                        if (teamWide) listOf(dashboardFilters("creation", since))
+                        else fields.map { dashboardFilters("creation", since, it, me) }
+                    suspend fun readAll(doctype: String, fields: String, filterList: List<String?>, fallback: String? = null) =
+                        filterList.map { f -> async { listAllPagedResult(service, doctype, fields, f, fallback) } }
+                            .map { it.await() }
+
+                    val callFields = "[\"name\",\"id\",\"type\",\"status\",\"duration\",\"caller\",\"receiver\",\"owner\",\"note\",\"start_time\",\"creation\"]"
+                    val calls = async { readAll("CRM Call Log", callFields, ownerFilters("caller", "receiver", "owner")) }
+                    val leads = async { readAll("CRM Lead", "[\"name\",\"lead_owner\",\"owner\",\"creation\"]", ownerFilters("lead_owner", "owner"), "Lead") }
+                    val deals = async { readAll("CRM Deal", "[\"name\",\"deal_owner\",\"owner\",\"creation\"]", ownerFilters("deal_owner", "owner"), "Opportunity") }
+                    val notes = async {
+                        // Outcomes live in the title of the note each call links to. If notes cannot be read the
+                        // dashboard still works, with every outcome shown as "No outcome logged", and says so.
+                        runCatching {
+                            listAllPagedResult(
+                                service, "FCRM Note", "[\"name\",\"title\"]",
+                                if (teamWide) dashboardFilters("creation", since) else dashboardFilters("creation", since, "owner", me),
+                                fallbackDoctype = "CRM Note"
                             )
                         }.getOrNull()
-                        if (resp?.isSuccessful == true) {
-                            resp.body()?.data.orEmpty().associate { it.str("name") to it.str("title") }
-                        } else emptyMap()
                     }
-                    val leadRows = async {
-                        listAllPaged(service, "CRM Lead", orderBy = "creation desc", fallbackDoctype = "Lead",
-                            fallbackOrderBy = "creation desc",
-                            filters = dashboardFilters("creation", since, if (teamWide) null else "lead_owner", if (teamWide) null else me))
-                    }
-                    val dealRows = async {
-                        listAllPaged(service, "CRM Deal", orderBy = "creation desc", fallbackDoctype = "Opportunity",
-                            fallbackOrderBy = "creation desc",
-                            filters = dashboardFilters("creation", since, if (teamWide) null else "deal_owner", if (teamWide) null else me))
-                    }
-                    val noteTitles = noteRows.await()
-                    val calls = callRows.await() ?: return@coroutineScope RepoResult.Error("Could not load call logs.")
-                    val remoteCalls = calls.mapNotNull { dashCallFromRow(it, parseFrappeDate(it.str("creation", "start_time")), noteTitles) }
+
+                    val callResults = calls.await()
+                    if (callResults.any { it == null }) return@coroutineScope RepoResult.Error("Could not load call logs.")
+                    val leadResults = leads.await()
+                    val dealResults = deals.await()
+                    val noteResult = notes.await()
+                    val noteTitles = noteResult?.rows.orEmpty().associate { it.str("name") to it.str("title") }
+
+                    val remoteCalls = callResults.filterNotNull().flatMap { it.rows }
+                        .mapNotNull { dashCallFromRow(it, parseFrappeDate(callTimeText(it)), noteTitles) }
                     val localCalls = if (me.isBlank()) emptyList() else callLogDao.getNotYetSynced().map { item ->
                         val direction = runCatching { CallDirection.valueOf(item.direction) }.getOrDefault(CallDirection.OUTGOING)
                         DashCall(
@@ -1096,16 +1115,22 @@ class CrmRepository(
                             outcome = outcomeOf(item.disposition, item.note)
                         )
                     }
+                    val partial = callResults.any { it?.truncated == true } ||
+                        leadResults.any { it == null || it.truncated } ||
+                        dealResults.any { it == null || it.truncated } ||
+                        noteResult == null || noteResult.truncated
                     RepoResult.Success(
                         DashboardData(
-                            calls = remoteCalls + localCalls,
-                            leads = leadRows.await().orEmpty().map {
+                            // A call read as caller, receiver and owner appears more than once; aggregate() counts each id once.
+                            calls = (remoteCalls + localCalls),
+                            leads = leadResults.filterNotNull().flatMap { it.rows }.distinctBy { it.str("name") }.map {
                                 dashRecordFromRow(it, "lead_owner", parseFrappeDate(it.str("creation")))
                             },
-                            deals = dealRows.await().orEmpty().map {
+                            deals = dealResults.filterNotNull().flatMap { it.rows }.distinctBy { it.str("name") }.map {
                                 dashRecordFromRow(it, "deal_owner", parseFrappeDate(it.str("creation")))
                             },
-                            loadedAtMs = System.currentTimeMillis()
+                            loadedAtMs = System.currentTimeMillis(),
+                            partial = partial
                         )
                     )
                 }
@@ -1158,6 +1183,7 @@ class CrmRepository(
 
     companion object {
         private val NOTE_FALLBACK_CODES = setOf(403, 404)
+        private const val DASHBOARD_MAX_ROWS = 25_000
         private const val PAGE_SIZE = 500
         private const val MAX_SYNC_ROWS = 5000
         private const val CALL_HISTORY_DAYS = 30L

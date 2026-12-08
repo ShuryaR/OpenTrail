@@ -82,7 +82,7 @@ class DashboardViewModel(private val repository: CrmRepository) : ViewModel() {
                             showTeam = it.showTeam && manager && warning == null,
                             dailyGoal = goal,
                             loading = false,
-                            error = warning,
+                            error = warning ?: if (result.data.partial) "Some data could not be loaded, so numbers may be low." else null,
                             lastUpdatedMs = result.data.loadedAtMs
                         )
                     }
