@@ -43,6 +43,18 @@ class OneBookApplication : Application() {
         }
     }
 
+    private val _pendingOpenRecord = MutableStateFlow<Pair<String, String>?>(null)
+    /** A record (doctype, docname) the incoming-call card asked to open. */
+    val pendingOpenRecord: StateFlow<Pair<String, String>?> = _pendingOpenRecord.asStateFlow()
+
+    fun openRecordFromCard(doctype: String, docname: String) {
+        _pendingOpenRecord.value = doctype to docname
+    }
+
+    fun clearPendingOpenRecord() {
+        _pendingOpenRecord.value = null
+    }
+
     fun triggerPostCallWrapUp(callLogId: Long) {
         _pendingWrapUpCallId.value = callLogId
     }
@@ -88,5 +100,7 @@ class OneBookApplication : Application() {
         const val CHANNEL_POST_CALL = "onebook_post_call_channel"
         const val CHANNEL_SYNC = "onebook_sync_channel"
         const val EXTRA_WRAP_UP_CALL_ID = "extra_wrap_up_call_id"
+        const val EXTRA_OPEN_DOCTYPE = "extra_open_doctype"
+        const val EXTRA_OPEN_DOCNAME = "extra_open_docname"
     }
 }

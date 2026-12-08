@@ -60,6 +60,13 @@ class MainActivity : ComponentActivity() {
             (application as OneBookApplication).triggerPostCallWrapUp(callId)
             intent?.removeExtra(OneBookApplication.EXTRA_WRAP_UP_CALL_ID)
         }
+        val doctype = intent?.getStringExtra(OneBookApplication.EXTRA_OPEN_DOCTYPE).orEmpty()
+        val docname = intent?.getStringExtra(OneBookApplication.EXTRA_OPEN_DOCNAME).orEmpty()
+        if (doctype.isNotBlank() && docname.isNotBlank()) {
+            (application as OneBookApplication).openRecordFromCard(doctype, docname)
+            intent?.removeExtra(OneBookApplication.EXTRA_OPEN_DOCTYPE)
+            intent?.removeExtra(OneBookApplication.EXTRA_OPEN_DOCNAME)
+        }
     }
 }
 
@@ -99,6 +106,16 @@ private fun OneBookNavRoot(app: OneBookApplication) {
         if (id != null && id > 0L) {
             pipelineViewModel.openWrapUpForCall(id)
             app.clearPendingWrapUp()
+        }
+    }
+
+    val pendingOpen by app.pendingOpenRecord.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingOpen, startDestination) {
+        val target = pendingOpen
+        // Only once signed in: before that the login screen is the start destination.
+        if (target != null && startDestination != AppRoute.Login) {
+            navController.navigate(AppRoute.RecordDetail(target.first, target.second))
+            app.clearPendingOpenRecord()
         }
     }
 

@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.callercard.toJson
 import android.content.pm.PackageManager
 import android.provider.CallLog
 import com.example.util.CallLogRow
@@ -63,18 +64,30 @@ class CallStateReceiver : BroadcastReceiver() {
                         .putString(KEY_ACTIVE_NUMBER, incomingNumber)
                         .putString(KEY_CALL_DIRECTION, CallDirection.INCOMING.name)
                         .apply()
-
-                    val match = app.repository.matchPhoneToCrm(incomingNumber)
-                    if (match != null) {
-                        val overlayIntent = Intent(app, CallerIdOverlayService::class.java).apply {
-                            putExtra(CallerIdOverlayService.EXTRA_NAME, match.displayName)
-                            putExtra(CallerIdOverlayService.EXTRA_COMPANY, match.company)
-                            putExtra(CallerIdOverlayService.EXTRA_STAGE, match.stageOrStatus)
-                            putExtra(CallerIdOverlayService.EXTRA_NOTE, match.lastNote)
-                            putExtra(CallerIdOverlayService.EXTRA_PHONE, incomingNumber)
-                        }
-                        runCatching { app.startService(overlayIntent) }
+                }
+                // Every ringing call gets a card: who it is from the CRM, or "new number" with a Create lead
+                // button. Some phones give no number while ringing; that case shows "Unknown caller".
+                val ringMs = System.currentTimeMillis()
+                if (incomingNumber.isNullOrBlank()) {
+                    // Android often announces the ring twice, first with no number. Wait briefly so a number
+                    // that follows is shown instead of "Unknown caller", and skip if the call already ended.
+                    kotlinx.coroutines.delay(NUMBER_WAIT_MS)
+                    if (prefs.getLong(KEY_CARD_SHOWN_MS, 0L) >= ringMs || prefs.getLong(KEY_IDLE_MS, 0L) >= ringMs) {
+                        prefs.edit().putString(KEY_LAST_STATE, state).apply()
+                        return
                     }
+                }
+                prefs.edit().putLong(KEY_CARD_SHOWN_MS, ringMs).apply()
+                runCatching {
+                    val input = app.repository.callerCardInput(incomingNumber)
+                    val card = com.example.callercard.buildCallerCard(input, System.currentTimeMillis())
+                    val overlayIntent = Intent(app, CallerIdOverlayService::class.java).apply {
+                        putExtra(CallerIdOverlayService.EXTRA_CARD_JSON, card.toJson())
+                        putExtra(CallerIdOverlayService.EXTRA_PHONE, incomingNumber.orEmpty())
+                        putExtra(CallerIdOverlayService.EXTRA_DOCTYPE, input.docType)
+                        putExtra(CallerIdOverlayService.EXTRA_DOCNAME, input.docName)
+                    }
+                    app.startService(overlayIntent)
                 }
             }
 
@@ -106,6 +119,7 @@ class CallStateReceiver : BroadcastReceiver() {
             }
 
             TelephonyManager.EXTRA_STATE_IDLE -> {
+                prefs.edit().putLong(KEY_IDLE_MS, System.currentTimeMillis()).apply()
                 app.stopService(Intent(app, CallerIdOverlayService::class.java))
                 var audioPath = CallRecorderAccessibilityService.instance?.stopActiveRecording()
 
@@ -337,6 +351,9 @@ class CallStateReceiver : BroadcastReceiver() {
         private const val KEY_CALL_DIRECTION = "call_direction"
         private const val KEY_OFFHOOK_START_MS = "offhook_start_ms"
         private const val KEY_CALL_START_MS = "call_start_ms"
+        private const val KEY_CARD_SHOWN_MS = "card_shown_ms"
+        private const val KEY_IDLE_MS = "idle_ms"
+        private const val NUMBER_WAIT_MS = 1_500L
         private const val TAG = "CallStateReceiver"
         private const val LOOKUP_ROWS = 8
         // Waits before each lookup, about 4.7 s in total, within the receiver's time budget.
