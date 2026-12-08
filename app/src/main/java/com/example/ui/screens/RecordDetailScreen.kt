@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.CallDirection
@@ -81,6 +83,19 @@ fun RecordDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddNoteDialog by remember { mutableStateOf(false) }
+    val checkInState by viewModel.checkIn.collectAsStateWithLifecycle()
+    val visits by viewModel.visits.collectAsStateWithLifecycle()
+    val locationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted.values.any { it }) viewModel.startCheckIn(context) else viewModel.checkInPermissionDenied()
+    }
+    fun checkIn() {
+        if (com.example.visits.hasLocationPermission(context)) viewModel.startCheckIn(context)
+        else locationPermission.launch(
+            arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        )
+    }
 
     LaunchedEffect(state.feedbackMessage) {
         state.feedbackMessage?.let { msg ->
@@ -135,6 +150,12 @@ fun RecordDetailScreen(
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
+            com.example.ui.components.CheckInSheet(
+                state = checkInState,
+                onNote = viewModel::onCheckInNote,
+                onSave = viewModel::saveCheckIn,
+                onDismiss = viewModel::dismissCheckIn
+            )
             LazyColumn(
                 modifier = Modifier
                     .widthIn(max = 720.dp)
@@ -224,6 +245,17 @@ fun RecordDetailScreen(
                                 }
                             }
 
+                            if (viewModel.canCheckIn) {
+                                OutlinedButton(
+                                    onClick = { checkIn() },
+                                    modifier = Modifier.testTag("detail_check_in")
+                                ) {
+                                    Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Check in here")
+                                }
+                            }
+
                             state.extraFields.forEach { (label, value) ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -240,6 +272,41 @@ fun RecordDetailScreen(
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (visits.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Visits (${visits.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(visits.size) { index ->
+                        val visit = visits[index]
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(visit.mapsLink))
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${visit.visitedBy.substringBefore('@')} · ${visit.visitedAt.take(16)}",
+                                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium
+                                )
+                                if (visit.note.isNotBlank()) Text(visit.note, style = MaterialTheme.typography.bodySmall)
+                                Text("Open on map", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class RecordDetailUiState(
@@ -50,6 +51,15 @@ class RecordDetailViewModel(
 ) : ViewModel() {
 
     private val _feedback = MutableStateFlow<String?>(null)
+
+    private val _checkIn = MutableStateFlow(com.example.visits.CheckInState())
+    val checkIn: StateFlow<com.example.visits.CheckInState> = _checkIn
+
+    private val _visits = MutableStateFlow<List<com.example.visits.Visit>>(emptyList())
+    val visits: StateFlow<List<com.example.visits.Visit>> = _visits
+
+    /** Check-in is for leads and deals; a contact has no pipeline visit. */
+    val canCheckIn: Boolean = doctype in setOf("CRM Lead", "Lead", "CRM Deal", "Opportunity")
 
     private val headerFlow = when (doctype) {
         "CRM Lead", "Lead" -> repository.observeLead(docname).combine(MutableStateFlow(Unit)) { l, _ ->
@@ -91,6 +101,52 @@ class RecordDetailViewModel(
     init {
         viewModelScope.launch {
             repository.fetchNotesForRecord(doctype, docname)
+        }
+        loadVisits()
+    }
+
+    fun loadVisits() {
+        if (!canCheckIn) return
+        viewModelScope.launch {
+            (repository.visitsFor(doctype, docname) as? RepoResult.Success)?.let { _visits.value = it.data }
+        }
+    }
+
+    /** Takes one location fix (the screen has already asked for permission) and opens the confirm sheet. */
+    fun startCheckIn(context: Context) {
+        if (_checkIn.value.phase == com.example.visits.CheckInPhase.LOCATING) return
+        _checkIn.update { it.locating() }
+        viewModelScope.launch {
+            when (val fix = com.example.visits.currentFix(context.applicationContext)) {
+                is com.example.visits.FixResult.Ok -> _checkIn.update { it.fixed(fix.draft) }
+                com.example.visits.FixResult.NoPermission -> _checkIn.update { it.failed("Location permission is needed to check in.") }
+                com.example.visits.FixResult.LocationOff -> _checkIn.update { it.failed("Turn on location (GPS) and try again.") }
+                com.example.visits.FixResult.Timeout -> _checkIn.update { it.failed("Could not get a location. Move outside or near a window and try again.") }
+            }
+        }
+    }
+
+    fun checkInPermissionDenied() = _checkIn.update { it.failed("Location permission is needed to check in.") }
+
+    fun onCheckInNote(note: String) = _checkIn.update { it.withNote(note) }
+
+    fun dismissCheckIn() = _checkIn.update { it.dismissed() }
+
+    fun saveCheckIn() {
+        val state = _checkIn.value
+        val draft = state.draft
+        if (!state.canSave() || draft == null) return
+        _checkIn.update { it.saving() }
+        viewModelScope.launch {
+            when (val res = repository.checkIn(doctype, docname, draft)) {
+                is RepoResult.Success -> {
+                    _checkIn.update { it.saved() }
+                    _feedback.value = "Visit saved"
+                    loadVisits()
+                    _checkIn.update { it.dismissed() }
+                }
+                is RepoResult.Error -> _checkIn.update { it.failed(res.message) }
+            }
         }
     }
 
