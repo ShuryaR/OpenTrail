@@ -201,6 +201,10 @@ fun RecordDetailScreen(
                                         text = PhoneNormalizer.formatDisplay(state.primaryPhone),
                                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono)
                                     )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    com.example.ui.components.WhatsAppButton(
+                                        state.primaryPhone, state.title.ifBlank { state.docname }, tag = "detail_whatsapp"
+                                    )
                                 }
                             }
 

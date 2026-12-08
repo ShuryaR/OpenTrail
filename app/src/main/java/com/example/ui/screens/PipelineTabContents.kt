@@ -380,6 +380,7 @@ fun LeadsTabContent(
                         }
 
                         Spacer(modifier = Modifier.width(12.dp))
+                        com.example.ui.components.WhatsAppButton(callableNumber, lead.leadName, tag = "lead_whatsapp_${lead.name}")
                         FilledIconButton(
                             onClick = { onCall(callableNumber) },
                             enabled = callableNumber.isNotBlank(),
@@ -506,6 +507,7 @@ fun DealsTabContent(
                         }
 
                         Spacer(modifier = Modifier.width(12.dp))
+                        com.example.ui.components.WhatsAppButton(deal.phone, deal.dealTitle, tag = "deal_whatsapp_${deal.name}")
                         FilledIconButton(
                             onClick = { onCall(deal.phone) },
                             enabled = deal.phone.isNotBlank(),
@@ -610,6 +612,7 @@ fun ContactsTabContent(
                     }
 
                     Spacer(modifier = Modifier.width(10.dp))
+                    com.example.ui.components.WhatsAppButton(callable, contact.fullName, tag = "contact_whatsapp_${contact.name}")
                     FilledIconButton(
                         onClick = { onCall(callable) },
                         enabled = callable.isNotBlank(),
