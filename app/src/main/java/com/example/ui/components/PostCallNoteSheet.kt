@@ -57,18 +57,22 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.CallLogEntity
 import com.example.ui.theme.JetBrainsMono
+import com.example.dashboard.Outcome
 import com.example.ui.theme.SignalGreen
 import com.example.util.PhoneNormalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+// Order is what the rep sees. Labels come from Outcome so the dashboard reads back exactly what is written here.
 private val CALL_DISPOSITIONS = listOf(
-    "Connected",
-    "Busy",
-    "Callback Later",
-    "Not Interested"
-)
+    Outcome.CONNECTED,
+    Outcome.INTERESTED,
+    Outcome.CALLBACK_LATER,
+    Outcome.BUSY,
+    Outcome.NOT_INTERESTED,
+    Outcome.JUNK
+).map { it.label }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
