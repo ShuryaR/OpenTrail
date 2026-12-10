@@ -58,3 +58,20 @@ fun decodeLeadStatuses(text: String?): List<LeadStatusOption> =
         val position = parts.getOrNull(1)?.toIntOrNull()
         if (parts.size >= 3 && parts[0].isNotBlank() && position != null) LeadStatusOption(parts[0], position, parts[2]) else null
     }
+
+/**
+ * The lead status a wrap-up should send, or null for no change: nothing chosen, no lead, the switch is off, the
+ * choice is not one of the CRM's statuses (an old label), it is "New", or the lead already has it.
+ */
+fun wrapUpStatusChange(
+    selected: String?,
+    hasLead: Boolean,
+    currentStatus: String?,
+    apply: Boolean,
+    options: List<LeadStatusOption>
+): String? {
+    if (!apply || !hasLead) return null
+    val choice = options.firstOrNull { it.name.equals(selected?.trim(), ignoreCase = true) }?.name ?: return null
+    if (choice.equals("New", ignoreCase = true)) return null
+    return choice.takeUnless { it.equals(currentStatus?.trim(), ignoreCase = true) }
+}

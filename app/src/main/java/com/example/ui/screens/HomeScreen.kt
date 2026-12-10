@@ -454,6 +454,7 @@ fun HomeScreen(
         PostCallNoteSheet(
             callLog = callLog,
             wrapUpContext = wrapUpContext,
+            statusOptions = viewModel.leadStatusOptions(),
             onSave = { disp, note, followUp, doneTasks, leadStatus ->
                 viewModel.submitWrapUp(callLog.id, disp, note, followUp, doneTasks, leadStatus)
             },

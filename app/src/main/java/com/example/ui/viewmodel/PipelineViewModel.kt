@@ -418,6 +418,9 @@ class PipelineViewModel(
         _wrapUpContext.value = WrapUpContext()
     }
 
+    /** The CRM's lead statuses for the wrap-up chips (no network). */
+    fun leadStatusOptions() = repository.leadStatusOptions()
+
     fun submitWrapUp(
         callLogId: Long,
         disposition: String?,

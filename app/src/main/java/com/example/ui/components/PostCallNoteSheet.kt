@@ -57,28 +57,18 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.CallLogEntity
 import com.example.ui.theme.JetBrainsMono
-import com.example.dashboard.Outcome
 import com.example.ui.theme.SignalGreen
 import com.example.util.PhoneNormalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Order is what the rep sees. Labels come from Outcome so the dashboard reads back exactly what is written here.
-private val CALL_DISPOSITIONS = listOf(
-    Outcome.CONNECTED,
-    Outcome.INTERESTED,
-    Outcome.CALLBACK_LATER,
-    Outcome.BUSY,
-    Outcome.NOT_INTERESTED,
-    Outcome.JUNK
-).map { it.label }
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PostCallNoteSheet(
     callLog: CallLogEntity,
     wrapUpContext: WrapUpContext,
+    statusOptions: List<com.example.dashboard.LeadStatusOption> = com.example.dashboard.BUILT_IN_LEAD_STATUSES,
     onSave: (
         disposition: String?,
         note: String?,
@@ -98,18 +88,20 @@ fun PostCallNoteSheet(
     var newLeadName by remember(callLog.id) { mutableStateOf("") }
     var doneTasks by remember(callLog.id) { mutableStateOf(setOf<String>()) }
 
-    // Lead status the call suggests. Only moves a brand-new lead forward, or closes it on request.
-    val suggestedStatus: String? = when {
-        wrapUpContext.leadStatus == null || selectedDisposition == null -> null
-        selectedDisposition == "Not Interested" -> "Unqualified"
-        wrapUpContext.leadStatus.equals("New", ignoreCase = true) -> "Contacted"
-        else -> null
-    }
-    var applyLeadStatus by remember(callLog.id, suggestedStatus) { mutableStateOf(suggestedStatus == "Contacted") }
+    // The call's outcome IS the CRM lead status the rep picks; for a lead it also moves the lead (unless switched off).
+    val callStatuses = remember(statusOptions) { com.example.dashboard.callStatusOptions(statusOptions).map { it.name } }
+    var applyLeadStatus by remember(callLog.id) { mutableStateOf(true) }
+    val suggestedStatus: String? = com.example.dashboard.wrapUpStatusChange(
+        selected = selectedDisposition,
+        hasLead = wrapUpContext.leadDocname != null,
+        currentStatus = wrapUpContext.leadStatus,
+        apply = true,
+        options = statusOptions
+    )
 
     // A conclusive outcome pre-ticks the open tasks for this record; the rep can untick them.
     LaunchedEffect(selectedDisposition) {
-        if (selectedDisposition == "Connected" || selectedDisposition == "Not Interested") {
+        if (selectedDisposition.equals("Connected", ignoreCase = true) || selectedDisposition.equals("Disqualified", ignoreCase = true)) {
             doneTasks = wrapUpContext.openTasks.map { it.name }.toSet()
         }
     }
@@ -197,7 +189,7 @@ fun PostCallNoteSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CALL_DISPOSITIONS.forEach { disp ->
+                callStatuses.forEach { disp ->
                     val selected = selectedDisposition == disp
                     FilterChip(
                         selected = selected,
@@ -304,7 +296,7 @@ fun PostCallNoteSheet(
                         modifier = Modifier.testTag("wrap_up_lead_status_check")
                     )
                     Text(
-                        text = "Move lead ${wrapUpContext.leadStatus} → $suggestedStatus",
+                        text = "Update lead status: ${wrapUpContext.leadStatus} → $suggestedStatus",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
