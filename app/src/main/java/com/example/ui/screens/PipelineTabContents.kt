@@ -276,9 +276,9 @@ fun LeadsTabContent(
     onCall: (String) -> Unit,
     onOpenLead: (LeadEntity) -> Unit,
     onRefresh: () -> Unit,
-    insights: Map<String, String> = emptyMap()
+    insights: Map<String, String> = emptyMap(),
+    statuses: List<String> = listOf("All")
 ) {
-    val statuses = listOf("All", "New", "Contacted", "Qualified", "Converted", "Lost")
 
     Column(modifier = Modifier.fillMaxSize()) {
         LazyRow(

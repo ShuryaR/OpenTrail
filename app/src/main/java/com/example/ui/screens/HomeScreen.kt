@@ -396,8 +396,16 @@ fun HomeScreen(
                                             System.currentTimeMillis(), java.util.TimeZone.getDefault()
                                         )
                                     }
+                                    val staleCount = remember(state.allLeads, dayKey) {
+                                        com.example.queue.staleLeads(state.allLeads, System.currentTimeMillis()).size
+                                    }
                                     com.example.ui.components.FollowUpsTodayCard(
                                         due = dueToday,
+                                        staleLeads = staleCount,
+                                        onOpenStale = {
+                                            viewModel.selectLeadStatus(com.example.queue.STALE_FILTER)
+                                            viewModel.selectTab(HomeTab.LEADS)
+                                        },
                                         onCall = { phone -> viewModel.placeCall(context, phone) },
                                         onOpenTasks = { viewModel.selectTab(HomeTab.TASKS) },
                                         modifier = Modifier.padding(bottom = 8.dp)
@@ -443,6 +451,7 @@ fun HomeScreen(
                                     onCall = { phone -> viewModel.placeCall(context, phone) },
                                     onOpenLead = { lead -> onOpenRecord("CRM Lead", lead.name) },
                                     onRefresh = { viewModel.refreshPipeline() },
+                                    statuses = listOf("All") + viewModel.leadStatusOptions().map { it.name } + com.example.queue.STALE_FILTER,
                                     insights = remember(state.leads, state.recentCalls, state.tasks) {
                                         com.example.ui.screens.buildLeadInsights(
                                             state.leads, state.recentCalls, state.tasks, System.currentTimeMillis()

@@ -33,9 +33,11 @@ fun FollowUpsTodayCard(
     due: DueToday,
     onCall: (String) -> Unit,
     onOpenTasks: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    staleLeads: Int = 0,
+    onOpenStale: () -> Unit = {}
 ) {
-    if (due.calls.isEmpty() && due.other.isEmpty()) return
+    if (due.calls.isEmpty() && due.other.isEmpty() && staleLeads == 0) return
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -72,6 +74,11 @@ fun FollowUpsTodayCard(
                             Icon(Icons.Filled.Phone, contentDescription = "Call ${task.contactName.ifBlank { task.title }}")
                         }
                     }
+                }
+            }
+            if (staleLeads > 0) {
+                TextButton(onClick = onOpenStale, modifier = Modifier.testTag("stale_leads_link")) {
+                    Text("$staleLeads leads untouched for 30+ days")
                 }
             }
             if (due.calls.size > SHOWN) {

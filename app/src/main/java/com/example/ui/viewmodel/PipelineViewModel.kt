@@ -181,8 +181,11 @@ class PipelineViewModel(
                 it.phone.lowercase().contains(q)
         }
 
+        val staleNames: Set<String> = if (filters.leadStatus == com.example.queue.STALE_FILTER)
+            com.example.queue.staleLeads(data.leads, System.currentTimeMillis()).map { it.name }.toSet() else emptySet()
         val filteredLeads = data.leads.filter { lead ->
             val matchesStatus = filters.leadStatus == "All" ||
+                (filters.leadStatus == com.example.queue.STALE_FILTER && lead.name in staleNames) ||
                 lead.status.equals(filters.leadStatus, ignoreCase = true)
             val matchesQuery = q.isBlank() ||
                 lead.leadName.lowercase().contains(q) ||
