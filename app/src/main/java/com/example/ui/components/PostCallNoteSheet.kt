@@ -69,12 +69,14 @@ fun PostCallNoteSheet(
     callLog: CallLogEntity,
     wrapUpContext: WrapUpContext,
     statusOptions: List<com.example.dashboard.LeadStatusOption> = com.example.dashboard.BUILT_IN_LEAD_STATUSES,
+    dealStageOptions: List<com.example.dashboard.LeadStatusOption> = com.example.dashboard.BUILT_IN_DEAL_STAGES,
     onSave: (
         disposition: String?,
         note: String?,
         nextFollowUpDate: String?,
         completeTaskNames: Set<String>,
-        newLeadStatus: String?
+        newLeadStatus: String?,
+        newDealStage: String?
     ) -> Unit,
     onSkip: () -> Unit,
     onCreateLead: (String) -> Unit,
@@ -82,6 +84,8 @@ fun PostCallNoteSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedDisposition by remember(callLog.id) { mutableStateOf(callLog.disposition) }
+    // Moving a deal is deliberate, so no stage is chosen until the agent taps one.
+    var selectedDealStage by remember(callLog.id) { mutableStateOf<String?>(null) }
     var noteText by remember(callLog.id) { mutableStateOf(callLog.note.orEmpty()) }
     var followUpDate by remember(callLog.id) { mutableStateOf(callLog.nextFollowUpDate) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -291,6 +295,27 @@ fun PostCallNoteSheet(
                 )
             }
 
+            if (wrapUpContext.dealDocname != null) {
+                Text(
+                    text = "Deal stage" + (wrapUpContext.dealStatus?.takeIf { it.isNotBlank() }?.let { " (now: $it)" } ?: ""),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    dealStageOptions.sortedBy { it.position }.map { it.name }.forEach { stage ->
+                        val selected = selectedDealStage.equals(stage, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { selectedDealStage = if (selected) null else stage },
+                            label = { Text(stage) },
+                            modifier = Modifier.testTag("deal_stage_chip_${stage.lowercase().replace(' ', '_')}")
+                        )
+                    }
+                }
+            }
+
             if (wrapUpContext.leadDocname != null && wrapUpContext.attemptTimesMs.isNotEmpty()) {
                 val info = com.example.queue.attemptInfo(wrapUpContext.attemptTimesMs, java.util.TimeZone.getDefault())
                 Text(
@@ -342,7 +367,10 @@ fun PostCallNoteSheet(
                         noteText,
                         followUpDate,
                         doneTasks,
-                        if (applyLeadStatus) suggestedStatus else null
+                        if (applyLeadStatus) suggestedStatus else null,
+                        com.example.dashboard.dealStageChange(
+                            selectedDealStage, wrapUpContext.dealDocname != null, wrapUpContext.dealStatus, true, dealStageOptions
+                        )
                     )
                 },
                 colors = ButtonDefaults.buttonColors(

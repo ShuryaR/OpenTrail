@@ -113,3 +113,23 @@ fun decodePendingStatuses(text: String?): Map<String, String> =
         val parts = line.split('\t')
         if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) parts[0] to parts[1] else null
     }.toMap()
+
+/** The CRM's deal stages on 2026-12-11 (`CRM Deal Status`); used until the real list has been fetched. */
+val BUILT_IN_DEAL_STAGES: List<LeadStatusOption> = listOf(
+    LeadStatusOption("Meeting to Book", 1, "Open"),
+    LeadStatusOption("Discovery Done", 2, "Open"),
+    LeadStatusOption("Demo / Process Audit", 3, "Ongoing"),
+    LeadStatusOption("Proposal Sent", 4, "Ongoing"),
+    LeadStatusOption("Negotiation", 5, "Ongoing"),
+    LeadStatusOption("Ready to Close", 6, "Ongoing"),
+    LeadStatusOption("Won", 7, "Won"),
+    LeadStatusOption("Stalled", 8, "On Hold"),
+    LeadStatusOption("Lost", 9, "Lost")
+)
+
+/** The stage to send for a deal-linked call, with the same guarantees as [wrapUpStatusChange]: a canonical CRM stage name, only when it differs. */
+fun dealStageChange(selected: String?, hasDeal: Boolean, currentStatus: String?, apply: Boolean, options: List<LeadStatusOption>): String? =
+    wrapUpStatusChange(selected, hasDeal, currentStatus, apply, options)
+
+/** Key under which a deal's unsent stage is kept in the pending list, so it never collides with a lead of the same name. */
+fun pendingKeyForDeal(docname: String): String = "deal:$docname"

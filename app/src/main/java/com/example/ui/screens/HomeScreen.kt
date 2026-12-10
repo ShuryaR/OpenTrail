@@ -508,8 +508,9 @@ fun HomeScreen(
             callLog = callLog,
             wrapUpContext = wrapUpContext,
             statusOptions = viewModel.leadStatusOptions(),
-            onSave = { disp, note, followUp, doneTasks, leadStatus ->
-                viewModel.submitWrapUp(callLog.id, disp, note, followUp, doneTasks, leadStatus)
+            dealStageOptions = viewModel.dealStageOptions(),
+            onSave = { disp, note, followUp, doneTasks, leadStatus, dealStage ->
+                viewModel.submitWrapUp(callLog.id, disp, note, followUp, doneTasks, leadStatus, dealStage)
             },
             onSkip = { viewModel.skipWrapUp() },
             onCreateLead = { viewModel.createLeadForWrapUp(it) },

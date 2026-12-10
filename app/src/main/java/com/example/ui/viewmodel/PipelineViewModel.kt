@@ -45,6 +45,8 @@ data class DialerCrmMatch(
 data class WrapUpContext(
     val leadDocname: String? = null,
     val leadStatus: String? = null,
+    val dealDocname: String? = null,
+    val dealStatus: String? = null,
     val openTasks: List<TaskEntity> = emptyList(),
     val backlogActive: Boolean = false,
     val backlogRemaining: Int = 0,
@@ -390,6 +392,7 @@ class PipelineViewModel(
                 !it.isCompleted && it.referenceDocname == docname
             }
         }
+        val isDeal = !docname.isNullOrBlank() && (doctype == "CRM Deal" || doctype == "Opportunity")
         val attempts = if (!isLead) emptyList() else {
             val key = com.example.queue.phoneKey(call.phoneNumber)
             repository.allCallLogsFlow.first().filter {
@@ -401,6 +404,8 @@ class PipelineViewModel(
             attemptTimesMs = attempts,
             leadDocname = if (isLead) docname else null,
             leadStatus = if (isLead) repository.leadStatusOf(docname!!) else null,
+            dealDocname = if (isDeal) docname else null,
+            dealStatus = if (isDeal) repository.dealStatusOf(docname!!) else null,
             openTasks = openTasks,
             backlogActive = backlogActive,
             backlogRemaining = if (backlogActive) remainingBacklog(excluding = call.id) else 0
@@ -465,13 +470,17 @@ class PipelineViewModel(
     /** The CRM's lead statuses for the wrap-up chips (no network). */
     fun leadStatusOptions() = repository.leadStatusOptions()
 
+    /** The CRM's deal stages for the wrap-up (no network). */
+    fun dealStageOptions() = repository.dealStageOptions()
+
     fun submitWrapUp(
         callLogId: Long,
         disposition: String?,
         note: String?,
         nextFollowUpDate: String?,
         completeTaskNames: Set<String> = emptySet(),
-        newLeadStatus: String? = null
+        newLeadStatus: String? = null,
+        newDealStage: String? = null
     ) {
         // A second tap while the first save is still talking to the CRM would save the wrap-up twice.
         if (wrapUpSaving) return
@@ -483,6 +492,10 @@ class PipelineViewModel(
             val ctx = _wrapUpContext.value
             if (newLeadStatus != null && ctx.leadDocname != null) {
                 val res = repository.updateLeadStatus(ctx.leadDocname, newLeadStatus)
+                if (res is RepoResult.Error) _statusMessage.value = res.message
+            }
+            if (newDealStage != null && ctx.dealDocname != null) {
+                val res = repository.updateDealStatus(ctx.dealDocname, newDealStage)
                 if (res is RepoResult.Error) _statusMessage.value = res.message
             }
             ctx.openTasks.filter { it.name in completeTaskNames }.forEach { task ->

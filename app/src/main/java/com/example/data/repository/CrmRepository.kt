@@ -230,6 +230,42 @@ class CrmRepository(
 
     private val metaPrefs by lazy { context.getSharedPreferences("crm_meta", Context.MODE_PRIVATE) }
     @Volatile private var leadStatusCache: List<com.example.dashboard.LeadStatusOption>? = null
+    @Volatile private var dealStageCache: List<com.example.dashboard.LeadStatusOption>? = null
+
+    /** The CRM's deal stages (cached; the built-in nine until the CRM has been reached). No network. */
+    fun dealStageOptions(): List<com.example.dashboard.LeadStatusOption> =
+        dealStageCache
+            ?: (com.example.dashboard.decodeLeadStatuses(metaPrefs.getString(KEY_DEAL_STAGES, null)).takeIf { it.isNotEmpty() }
+                ?: com.example.dashboard.BUILT_IN_DEAL_STAGES).also { dealStageCache = it }
+
+    private suspend fun refreshDealStages(service: FrappeApiService) {
+        runCatching {
+            val resp = service.listResources("CRM Deal Status", "[\"name\",\"position\",\"type\"]", 100, 0, "position asc")
+            if (!resp.isSuccessful) return
+            val fresh = resp.body()?.data.orEmpty().mapNotNull { com.example.dashboard.leadStatusFromRow(it) }
+            if (fresh.isEmpty()) return
+            dealStageCache = fresh
+            metaPrefs.edit().putString(KEY_DEAL_STAGES, com.example.dashboard.encodeLeadStatuses(fresh)).apply()
+        }
+    }
+
+    suspend fun dealStatusOf(docname: String): String? = dealDao.getByName(docname)?.status
+
+    /** Moves a deal to [status] here first, then in the CRM; with no signal it is kept and sent on the next sync. */
+    suspend fun updateDealStatus(docname: String, status: String): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        dealDao.updateStatus(docname, status)
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext RepoResult.Success(Unit)
+        val (_, service) = ensureCsrfService(session)
+        runCatching {
+            val resp = service.updateResource("CRM Deal", docname, mapOf("status" to status))
+            if (resp.isSuccessful) RepoResult.Success(Unit)
+            else RepoResult.Error("Deal stage saved locally; CRM said ${extractFrappeError(resp.code(), resp.errorBody()?.string())}")
+        }.getOrElse {
+            savePendingStatus(com.example.dashboard.pendingKeyForDeal(docname), status)
+            RepoResult.Error("Deal stage saved here; it will be sent to the CRM when you are back online.")
+        }
+    }
 
     /**
      * The CRM's lead statuses for the wrap-up chips: the last list read from the CRM (kept in memory and on the
@@ -259,6 +295,7 @@ class CrmRepository(
         }
         val service = FrappeClientFactory.createService(session)
         refreshLeadStatuses(service)
+        refreshDealStages(service)
 
         runCatching {
             _syncStage.value = "Syncing CRM Leads…"
@@ -314,6 +351,7 @@ class CrmRepository(
                 }.filter { it.name.isNotBlank() }
                 dealDao.clearAll()
                 dealDao.upsertAll(deals)
+                flushPendingLeadStatuses(service) // a deal stage still waiting must survive this re-read
             }
 
             // 3. Contacts
@@ -1038,12 +1076,17 @@ class CrmRepository(
         val pending = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null))
         if (pending.isEmpty()) return
         val stillWaiting = mutableMapOf<String, String>()
-        for ((docname, status) in pending) {
-            val sent = runCatching { service.updateResource("CRM Lead", docname, mapOf("status" to status)).isSuccessful }
+        for ((key, status) in pending) {
+            val isDeal = key.startsWith("deal:")
+            val docname = key.removePrefix("deal:")
+            val sent = runCatching { service.updateResource(if (isDeal) "CRM Deal" else "CRM Lead", docname, mapOf("status" to status)).isSuccessful }
             when {
                 sent.getOrNull() == true -> Unit
                 sent.isSuccess -> Unit // the CRM refused it: do not retry forever
-                else -> { stillWaiting[docname] = status; leadDao.updateStatus(docname, status) }
+                else -> {
+                    stillWaiting[key] = status
+                    if (isDeal) dealDao.updateStatus(docname, status) else leadDao.updateStatus(docname, status)
+                }
             }
         }
         metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(stillWaiting)).apply()
@@ -1496,6 +1539,7 @@ class CrmRepository(
         private fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
 
         private const val KEY_LEAD_STATUSES = "lead_statuses"
+        private const val KEY_DEAL_STAGES = "deal_stages"
         private const val KEY_UPDATE_CHECKED = "update_checked_ms"
         private const val KEY_UPDATE_FOUND = "update_found"
         private const val KEY_UPDATE_DISMISSED = "update_dismissed"
