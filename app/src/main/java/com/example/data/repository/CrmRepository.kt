@@ -1220,6 +1220,19 @@ class CrmRepository(
         val cleanName = fullName.trim()
         val first = cleanName.substringBefore(' ')
         val last = cleanName.substringAfter(' ', "")
+        // A number that already has a lead gets that lead, not a second one.
+        com.example.queue.duplicateLeads(log.phoneNumber, leadDao.getAll()).firstOrNull()?.let { existing ->
+            callLogDao.update(log.copy(referenceDoctype = "CRM Lead", referenceDocname = existing.name, matchedName = existing.leadName))
+            if (log.frappeDocName.isNotBlank()) {
+                runCatching {
+                    service.updateResource(
+                        "CRM Call Log", log.frappeDocName,
+                        mapOf("reference_doctype" to "CRM Lead", "reference_docname" to existing.name)
+                    )
+                }
+            }
+            return@withContext RepoResult.Success(existing.name)
+        }
         runCatching {
             val payload = buildMap<String, Any?> {
                 put("first_name", first)

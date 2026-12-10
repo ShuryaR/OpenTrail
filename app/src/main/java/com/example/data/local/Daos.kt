@@ -12,6 +12,9 @@ interface LeadDao {
     @Query("SELECT * FROM leads ORDER BY modified DESC")
     fun observeAll(): Flow<List<LeadEntity>>
 
+    @Query("SELECT * FROM leads")
+    suspend fun getAll(): List<LeadEntity>
+
     @Query("SELECT * FROM leads WHERE name = :name LIMIT 1")
     fun observeByName(name: String): Flow<LeadEntity?>
 
