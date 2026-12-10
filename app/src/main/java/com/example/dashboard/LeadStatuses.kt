@@ -34,3 +34,27 @@ private val STATUS_OUTCOMES: Map<String, Outcome> = mapOf(
 
 /** The dashboard group a CRM lead status belongs to; "New", blanks and statuses it does not know are [Outcome.NONE]. */
 fun outcomeForStatus(name: String?): Outcome = STATUS_OUTCOMES[name?.trim()?.lowercase().orEmpty()] ?: Outcome.NONE
+
+/** A `CRM Lead Status` row as an option; null without a name. A missing position sorts last. */
+fun leadStatusFromRow(row: Map<String, Any?>): LeadStatusOption? {
+    val name = (row["name"] as? String)?.trim().orEmpty()
+    if (name.isEmpty()) return null
+    val position = when (val p = row["position"]) {
+        is Number -> p.toInt()
+        is String -> p.trim().toDoubleOrNull()?.toInt()
+        else -> null
+    } ?: 99
+    return LeadStatusOption(name, position, (row["type"] as? String).orEmpty())
+}
+
+/** One status per line as `name<TAB>position<TAB>type`, for the small on-phone copy of the CRM's list. */
+fun encodeLeadStatuses(list: List<LeadStatusOption>): String =
+    list.joinToString("\n") { "${it.name}\t${it.position}\t${it.type}" }
+
+/** Reads [encodeLeadStatuses]; damaged lines are skipped, so a bad copy gives an empty list, never a crash. */
+fun decodeLeadStatuses(text: String?): List<LeadStatusOption> =
+    text.orEmpty().lines().mapNotNull { line ->
+        val parts = line.split('\t')
+        val position = parts.getOrNull(1)?.toIntOrNull()
+        if (parts.size >= 3 && parts[0].isNotBlank() && position != null) LeadStatusOption(parts[0], position, parts[2]) else null
+    }

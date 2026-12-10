@@ -207,12 +207,37 @@ class CrmRepository(
         return ""
     }
 
+    private val metaPrefs by lazy { context.getSharedPreferences("crm_meta", Context.MODE_PRIVATE) }
+    @Volatile private var leadStatusCache: List<com.example.dashboard.LeadStatusOption>? = null
+
+    /**
+     * The CRM's lead statuses for the wrap-up chips: the last list read from the CRM (kept in memory and on the
+     * phone), or the built-in list until one has been read. Never touches the network, so the sheet opens instantly.
+     */
+    fun leadStatusOptions(): List<com.example.dashboard.LeadStatusOption> =
+        leadStatusCache
+            ?: com.example.dashboard.decodeLeadStatuses(metaPrefs.getString(KEY_LEAD_STATUSES, null)).takeIf { it.isNotEmpty() }
+            ?: com.example.dashboard.BUILT_IN_LEAD_STATUSES
+
+    /** Reads `CRM Lead Status` once per sync; any failure keeps the list already held. */
+    private suspend fun refreshLeadStatuses(service: FrappeApiService) {
+        runCatching {
+            val resp = service.listResources("CRM Lead Status", "[\"name\",\"position\",\"type\"]", 100, 0, "position asc")
+            if (!resp.isSuccessful) return
+            val fresh = resp.body()?.data.orEmpty().mapNotNull { com.example.dashboard.leadStatusFromRow(it) }
+            if (fresh.isEmpty()) return
+            leadStatusCache = fresh
+            metaPrefs.edit().putString(KEY_LEAD_STATUSES, com.example.dashboard.encodeLeadStatuses(fresh)).apply()
+        }
+    }
+
     suspend fun refreshAllPipeline(): RepoResult<Unit> = withContext(Dispatchers.IO) {
         val session = credentialStore.getAuthSession()
         if (!session.isAuthenticated) {
             return@withContext RepoResult.Error("Not authenticated.")
         }
         val service = FrappeClientFactory.createService(session)
+        refreshLeadStatuses(service)
 
         runCatching {
             _syncStage.value = "Syncing CRM Leads…"
@@ -1402,6 +1427,8 @@ class CrmRepository(
 
         /** The lead created for a ringing number nobody has a record for: named after the number, to rename later. */
         private fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
+
+        private const val KEY_LEAD_STATUSES = "lead_statuses"
 
         internal fun formatVisitTime(ms: Long, zone: java.util.TimeZone): String =
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = zone }.format(Date(ms))
