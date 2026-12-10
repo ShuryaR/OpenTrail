@@ -11,8 +11,10 @@ enum class Outcome(val label: String) {
     NONE("No outcome logged");
 
     companion object {
+        /** An outcome label the app writes, or a CRM lead status name (which the wrap-up now writes instead). */
         fun fromLabel(text: String?): Outcome? =
             entries.firstOrNull { it != NONE && it.label.equals(text?.trim(), ignoreCase = true) }
+                ?: outcomeForStatus(text).takeIf { it != NONE }
     }
 }
 
