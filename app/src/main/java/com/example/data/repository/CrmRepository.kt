@@ -1294,7 +1294,7 @@ class CrmRepository(
                         filterList.map { f -> async { listAllPagedResult(service, doctype, fields, f, fallback) } }
                             .map { it.await() }
 
-                    val callFields = "[\"name\",\"id\",\"type\",\"status\",\"duration\",\"caller\",\"receiver\",\"owner\",\"note\",\"start_time\",\"creation\"]"
+                    val callFields = "[\"name\",\"id\",\"type\",\"status\",\"duration\",\"caller\",\"receiver\",\"owner\",\"note\",\"start_time\",\"creation\",\"from\",\"to\",\"reference_docname\"]"
                     val calls = async { readAll("CRM Call Log", callFields, ownerFilters("caller", "receiver", "owner")) }
                     val leads = async { readAll("CRM Lead", "[\"name\",\"lead_owner\",\"owner\",\"creation\"]", ownerFilters("lead_owner", "owner"), "Lead") }
                     val deals = async { readAll("CRM Deal", "[\"name\",\"deal_owner\",\"owner\",\"creation\"]", ownerFilters("deal_owner", "owner"), "Opportunity") }

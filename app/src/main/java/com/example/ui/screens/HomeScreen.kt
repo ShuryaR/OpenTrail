@@ -338,7 +338,9 @@ fun HomeScreen(
                             onLogUnlogged = { viewModel.startBacklog() },
                             onOpenSyncQueue = onOpenSettingsSync,
                             onOpenDashboard = onOpenDashboard,
-                            compact = true
+                            compact = true,
+                            newCallsToday = state.newCallsToday,
+                            followUpCallsToday = state.followUpCallsToday
                         )
 
                         com.example.ui.components.CompactSearchField(

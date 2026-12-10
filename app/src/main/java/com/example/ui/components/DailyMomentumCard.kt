@@ -49,7 +49,9 @@ fun DailyMomentumCard(
     onOpenSyncQueue: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    onOpenDashboard: () -> Unit = {}
+    onOpenDashboard: () -> Unit = {},
+    newCallsToday: Int = 0,
+    followUpCallsToday: Int = 0
 ) {
     val safeGoal = dailyCallGoal.coerceAtLeast(1)
     val progress = (callsTodayCount.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
@@ -103,6 +105,14 @@ fun DailyMomentumCard(
                 onOpenSyncQueue = onOpenSyncQueue,
                 onOpenDashboard = onOpenDashboard
             )
+            if (newCallsToday + followUpCallsToday > 0) {
+                Text(
+                    text = "Today: $followUpCallsToday follow-up${if (followUpCallsToday == 1) "" else "s"} · $newCallsToday new",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp).testTag("call_kind_split")
+                )
+            }
         } else Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

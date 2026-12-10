@@ -62,6 +62,9 @@ data class PipelineUiState(
     val contacts: List<ContactEntity> = emptyList(),
     val pendingSyncCount: Int = 0,
     val callsTodayCount: Int = 0,
+    /** Of today's counted conversations: first calls to a contact, and calls to one already called before. */
+    val newCallsToday: Int = 0,
+    val followUpCallsToday: Int = 0,
     val unloggedCallsCount: Int = 0,
     val settings: AppSettings = AppSettings(),
     val isRefreshing: Boolean = false,
@@ -152,6 +155,11 @@ class PipelineViewModel(
         // The goal counts conversations (answered, talked), not every logged call.
         val callsTodayCount = data.calls.count { it.timestampMs >= startOfDayMs && it.isConversation() }
         val unloggedCount = data.calls.count { it.isUnlogged() }
+        val kinds = com.example.dashboard.classifyCalls(
+            history = data.calls.map { com.example.dashboard.KindedCall(it.id.toString(), it.timestampMs, com.example.dashboard.contactKeyOf(it.phoneNumber, it.referenceDocname)) },
+            counted = data.calls.filter { it.timestampMs >= startOfDayMs && it.isConversation() }
+                .map { com.example.dashboard.KindedCall(it.id.toString(), it.timestampMs, com.example.dashboard.contactKeyOf(it.phoneNumber, it.referenceDocname)) }
+        )
 
         val filteredCalls = if (q.isBlank()) data.calls else data.calls.filter {
             it.matchedName?.lowercase()?.contains(q) == true ||
@@ -209,6 +217,8 @@ class PipelineViewModel(
             contacts = filteredContacts,
             pendingSyncCount = pendingCount,
             callsTodayCount = callsTodayCount,
+            newCallsToday = kinds.newCalls,
+            followUpCallsToday = kinds.followUps,
             unloggedCallsCount = unloggedCount,
             settings = settings,
             isRefreshing = filters.refreshing,
