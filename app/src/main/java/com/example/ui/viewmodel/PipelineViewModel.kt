@@ -48,7 +48,9 @@ data class WrapUpContext(
     val openTasks: List<TaskEntity> = emptyList(),
     val backlogActive: Boolean = false,
     val backlogRemaining: Int = 0,
-    val creatingLead: Boolean = false
+    val creatingLead: Boolean = false,
+    /** When the agent has rung this lead (outgoing), including the call being wrapped up. */
+    val attemptTimesMs: List<Long> = emptyList()
 )
 
 data class PipelineUiState(
@@ -385,7 +387,15 @@ class PipelineViewModel(
                 !it.isCompleted && it.referenceDocname == docname
             }
         }
+        val attempts = if (!isLead) emptyList() else {
+            val key = com.example.queue.phoneKey(call.phoneNumber)
+            repository.allCallLogsFlow.first().filter {
+                it.direction.equals("OUTGOING", ignoreCase = true) &&
+                    (it.referenceDocname == docname || (key.isNotEmpty() && com.example.queue.phoneKey(it.phoneNumber) == key))
+            }.map { it.timestampMs }
+        }
         return WrapUpContext(
+            attemptTimesMs = attempts,
             leadDocname = if (isLead) docname else null,
             leadStatus = if (isLead) repository.leadStatusOf(docname!!) else null,
             openTasks = openTasks,
