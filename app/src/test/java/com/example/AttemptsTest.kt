@@ -1,6 +1,8 @@
 package com.example
 
+import com.example.queue.AttemptCall
 import com.example.queue.DayPart
+import com.example.queue.attemptTimesSinceConversation
 import com.example.queue.MAX_ATTEMPTS
 import com.example.queue.attemptInfo
 import com.example.queue.attemptLabel
@@ -49,5 +51,21 @@ class AttemptsTest {
         assertEquals("Attempt 3 of $MAX_ATTEMPTS · try this afternoon", attemptLabel(attemptInfo(listOf(at(10, day = 1), at(10, day = 2)), zone)))
         assertEquals("Attempt 1 of $MAX_ATTEMPTS", attemptLabel(attemptInfo(emptyList(), zone)))
         assertEquals("$MAX_ATTEMPTS attempts made · consider Nurture or Not Connected", attemptLabel(attemptInfo(List(MAX_ATTEMPTS) { at(10, day = it + 1) }, zone)))
+    }
+
+    @Test fun onlyMissedAttemptsSinceTheLastConversationCount() {
+        val calls = listOf(AttemptCall(1, false), AttemptCall(2, true), AttemptCall(3, false), AttemptCall(4, false))
+        assertEquals(listOf(3L, 4L), attemptTimesSinceConversation(calls))
+    }
+
+    @Test fun aConnectedLatestCallResetsTheCount() {
+        assertEquals(emptyList<Long>(), attemptTimesSinceConversation(listOf(AttemptCall(1, false), AttemptCall(2, false), AttemptCall(3, true))))
+        assertEquals(listOf(1L, 2L), attemptTimesSinceConversation(listOf(AttemptCall(2, false), AttemptCall(1, false))))
+    }
+
+    @Test fun theSuggestionRollsToTomorrowWhenThatPartOfTheDayHasPassed() {
+        val info = attemptInfo(listOf(at(10)), zone) // suggests afternoon
+        assertEquals("Attempt 2 of $MAX_ATTEMPTS · try this afternoon", attemptLabel(info, DayPart.MORNING))
+        assertEquals("Attempt 2 of $MAX_ATTEMPTS · try tomorrow afternoon", attemptLabel(info, DayPart.EVENING))
     }
 }

@@ -92,4 +92,29 @@ class NextToCallTest {
         val many = (1..8).map { lead("L$it", "New", "2026-12-01 00:00:00", "900000000$it") }
         assertEquals(3, run(many, limit = 3).size)
     }
+
+    // review fixes
+    @Test fun anOldNewLeadIsNotTreatedAsSpeedToLead() {
+        // modified 3 months ago: stale, not "new"
+        assertEquals(0, run(listOf(lead("A", "New", "2026-09-01 08:00:00"))).size)
+    }
+
+    @Test fun everyReasonKeepsASlotEvenWhenNewLeadsAreMany() {
+        val news = (1..6).map { lead("N$it", "New", "2026-12-09 0$it:00:00", "90000000$it".padEnd(10, '0')) }
+        val fu = lead("FU", "Connected", "2026-12-01 00:00:00", "9111111111")
+        val hot = lead("HOT", "Warm", "2026-10-01 00:00:00", "9222222222")
+        val r = run(news + fu + hot, tasks = listOf(task("FU")), limit = 3).map { it.reason }.toSet()
+        assertEquals(setOf(QueueReason.NEW_UNCALLED, QueueReason.FOLLOW_UP_DUE, QueueReason.HOT_QUIET), r)
+    }
+
+    @Test fun twoLeadsSharingANumberShowOnce() {
+        val a = lead("A", "New", "2026-12-09 08:00:00", "9876543210")
+        val b = lead("B", "New", "2026-12-09 09:00:00", "9876543210")
+        assertEquals(1, run(listOf(a, b)).size)
+    }
+
+    @Test fun aShortMobileFallsBackToAValidPhone() {
+        val l = lead("A", "New", "2026-12-09 08:00:00", phone = "9876543210").copy(mobileNo = "12345")
+        assertEquals(1, run(listOf(l)).size)
+    }
 }

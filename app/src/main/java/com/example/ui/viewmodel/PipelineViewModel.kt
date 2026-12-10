@@ -183,8 +183,7 @@ class PipelineViewModel(
                 it.phone.lowercase().contains(q)
         }
 
-        val staleNames: Set<String> = if (filters.leadStatus == com.example.queue.STALE_FILTER)
-            com.example.queue.staleLeads(data.leads, System.currentTimeMillis()).map { it.name }.toSet() else emptySet()
+        val staleNames: Set<String> = if (filters.leadStatus == com.example.queue.STALE_FILTER) staleNamesFor(data.leads) else emptySet()
         val filteredLeads = data.leads.filter { lead ->
             val matchesStatus = filters.leadStatus == "All" ||
                 (filters.leadStatus == com.example.queue.STALE_FILTER && lead.name in staleNames) ||
@@ -393,12 +392,15 @@ class PipelineViewModel(
             }
         }
         val isDeal = !docname.isNullOrBlank() && (doctype == "CRM Deal" || doctype == "Opportunity")
-        val attempts = if (!isLead) emptyList() else {
+        val attempts = if (!isLead) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val key = com.example.queue.phoneKey(call.phoneNumber)
-            repository.allCallLogsFlow.first().filter {
+            val mine = repository.allCallLogsFlow.first().filter {
                 it.direction.equals("OUTGOING", ignoreCase = true) &&
-                    (it.referenceDocname == docname || (key.isNotEmpty() && com.example.queue.phoneKey(it.phoneNumber) == key))
-            }.map { it.timestampMs }
+                    // linked to this lead; a call linked to something else is not an attempt even on a shared number
+                    (it.referenceDocname == docname ||
+                        (it.referenceDocname.isNullOrBlank() && key.isNotEmpty() && com.example.queue.phoneKey(it.phoneNumber) == key))
+            }.map { com.example.queue.AttemptCall(it.timestampMs, it.durationSeconds >= com.example.data.local.MIN_CONVERSATION_SECONDS) }
+            com.example.queue.attemptTimesSinceConversation(mine)
         }
         return WrapUpContext(
             attemptTimesMs = attempts,
@@ -462,6 +464,18 @@ class PipelineViewModel(
         viewModelScope.launch { _update.value = runCatching { repository.checkForUpdate() }.getOrNull() }
     }
 
+    private var staleFor: List<LeadEntity>? = null
+    private var staleSet: Set<String> = emptySet()
+
+    /** The stale lead names, recomputed only when the lead list itself changes (not on every keystroke or sync tick). */
+    private fun staleNamesFor(leads: List<LeadEntity>): Set<String> {
+        if (staleFor !== leads) {
+            staleSet = com.example.queue.staleLeads(leads, System.currentTimeMillis()).map { it.name }.toSet()
+            staleFor = leads
+        }
+        return staleSet
+    }
+
     fun dismissUpdate() {
         _update.value?.let { repository.dismissUpdate(it.version) }
         _update.value = null
@@ -523,12 +537,13 @@ class PipelineViewModel(
         if (fullName.isBlank()) return
         viewModelScope.launch {
             _wrapUpContext.value = _wrapUpContext.value.copy(creatingLead = true)
+            val existing = com.example.queue.linkableDuplicate(call.phoneNumber, repository.leadsFlow.first())
             when (val res = repository.createLeadFromCall(call.id, fullName)) {
                 is RepoResult.Success -> {
                     val updated = callLogDao.getById(call.id)
                     _wrapUpCallLog.value = updated
                     _wrapUpContext.value = if (updated != null) buildWrapUpContext(updated) else WrapUpContext()
-                    showPeakEndConfirmation("Lead created in Frappe CRM")
+                    showPeakEndConfirmation(if (existing != null) "Linked to existing lead ${existing.leadName}" else "Lead created in Frappe CRM")
                 }
                 is RepoResult.Error -> {
                     _wrapUpContext.value = _wrapUpContext.value.copy(creatingLead = false)

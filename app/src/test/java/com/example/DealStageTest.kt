@@ -6,7 +6,11 @@ import com.example.dashboard.decodePendingStatuses
 import com.example.dashboard.encodePendingStatuses
 import com.example.dashboard.pendingKeyForDeal
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import com.example.dashboard.dropPendingOn
+import com.example.dashboard.settlePending
 import org.junit.Test
 
 class DealStageTest {
@@ -39,5 +43,16 @@ class DealStageTest {
         val m = mapOf(pendingKeyForDeal("CRM-DEAL-1") to "Won", "CRM-LEAD-1" to "Warm")
         assertEquals(m, decodePendingStatuses(encodePendingStatuses(m)))
         assertEquals("deal:CRM-DEAL-1", pendingKeyForDeal("CRM-DEAL-1"))
+    }
+
+    @Test fun onlyValidationErrorsDropAQueuedStage() {
+        listOf(400, 409, 417, 422).forEach { assertTrue("$it", dropPendingOn(it)) }
+        listOf(401, 403, 429, 500, 502, 503).forEach { assertFalse("$it", dropPendingOn(it)) }
+    }
+
+    @Test fun settlingKeepsAnEntryAddedWhileTheFlushWasRunning() {
+        val current = mapOf("a" to "Warm", "new" to "Connected")      // "new" was saved during the flush
+        val settled = settlePending(current, resolved = setOf("a"), stillWaiting = mapOf("b" to "Won"))
+        assertEquals(mapOf("new" to "Connected", "b" to "Won"), settled)
     }
 }

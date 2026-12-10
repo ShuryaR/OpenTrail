@@ -7,6 +7,7 @@ import java.net.URL
 data class UpdateInfo(val version: String, val pageUrl: String)
 
 private const val DAY_MS = 24L * 3600_000
+private const val MAX_BODY_CHARS = 262_144
 private const val LATEST_URL = "https://api.github.com/repos/ShuryaR/OpenTrail/releases/latest"
 
 /** "v1.1.1" or "1.1.1" as numbers; null for anything with a suffix (-rc1), fewer than two parts, or non-numbers. */
@@ -51,10 +52,11 @@ fun fetchLatestUpdate(currentVersion: String): UpdateInfo? = runCatching {
         connectTimeout = 10_000
         readTimeout = 10_000
         setRequestProperty("Accept", "application/vnd.github+json")
+        setRequestProperty("User-Agent", "OpenTrail-update-check") // no device details
     }
     try {
         if (conn.responseCode != 200) null
-        else updateFromReleaseJson(conn.inputStream.bufferedReader().use { it.readText() }, currentVersion)
+        else updateFromReleaseJson(conn.inputStream.bufferedReader().use { r -> CharArray(MAX_BODY_CHARS).let { buf -> String(buf, 0, maxOf(r.read(buf), 0)) } }, currentVersion)
     } finally {
         conn.disconnect()
     }

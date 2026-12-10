@@ -133,3 +133,10 @@ fun dealStageChange(selected: String?, hasDeal: Boolean, currentStatus: String?,
 
 /** Key under which a deal's unsent stage is kept in the pending list, so it never collides with a lead of the same name. */
 fun pendingKeyForDeal(docname: String): String = "deal:$docname"
+
+/** A queued status is dropped only when the CRM answered with a validation error; a 5xx, an expired session or rate limit keeps it. */
+fun dropPendingOn(httpCode: Int): Boolean = httpCode in setOf(400, 409, 417, 422)
+
+/** The pending list after a flush: what was sent or refused is removed, entries saved meanwhile are kept, the rest stays waiting. */
+fun settlePending(current: Map<String, String>, resolved: Set<String>, stillWaiting: Map<String, String>): Map<String, String> =
+    current.filterKeys { it !in resolved } + stillWaiting

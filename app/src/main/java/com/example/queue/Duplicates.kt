@@ -9,3 +9,7 @@ fun duplicateLeads(phone: String, leads: List<LeadEntity>): List<LeadEntity> {
     return leads.filter { phoneKey(it.mobileNo) == key || phoneKey(it.phone) == key }
         .sortedBy { it.status.equals("Disqualified", ignoreCase = true) }
 }
+
+/** The lead a call may be linked to without asking: the first open match; a Disqualified lead is never picked for the agent. */
+fun linkableDuplicate(phone: String, leads: List<LeadEntity>): LeadEntity? =
+    duplicateLeads(phone, leads).firstOrNull { !it.status.equals("Disqualified", ignoreCase = true) }

@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.local.LeadEntity
 import com.example.queue.duplicateLeads
+import com.example.queue.linkableDuplicate
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -28,5 +29,11 @@ class DuplicateGuardTest {
     @Test fun anOpenLeadIsListedBeforeADisqualifiedOne() {
         val leads = listOf(lead("dq", "9876543210", status = "Disqualified"), lead("open", "9876543210", status = "Warm"))
         assertEquals(listOf("open", "dq"), duplicateLeads("9876543210", leads).map { it.name })
+    }
+
+    @Test fun aDisqualifiedLeadIsNotLinkedAutomatically() {
+        val only = listOf(lead("dq", "9876543210", status = "Disqualified"))
+        assertEquals(null, linkableDuplicate("9876543210", only))
+        assertEquals("open", linkableDuplicate("9876543210", only + lead("open", "9876543210", status = "Warm"))?.name)
     }
 }

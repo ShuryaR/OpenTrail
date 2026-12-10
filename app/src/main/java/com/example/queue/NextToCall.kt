@@ -3,8 +3,6 @@ package com.example.queue
 import com.example.data.local.CallLogEntity
 import com.example.data.local.LeadEntity
 import com.example.data.local.TaskEntity
-import java.text.SimpleDateFormat
-import java.util.Locale
 
 enum class QueueReason { NEW_UNCALLED, FOLLOW_UP_DUE, HOT_QUIET }
 
@@ -18,6 +16,7 @@ data class QueueItem(
 
 private const val TWO_HOURS_MS = 2L * 3600_000
 private const val WEEK_MS = 7L * 24 * 3600_000
+private const val NEW_WINDOW_MS = 14L * 24 * 3600_000
 
 /** Last 10 digits of a number, or "" when there are fewer (so a short or blank number never matches anything). */
 fun phoneKey(raw: String?): String {
@@ -25,9 +24,10 @@ fun phoneKey(raw: String?): String {
     return if (digits.length >= 10) digits.takeLast(10) else ""
 }
 
-private fun parseMs(text: String): Long? = runCatching {
-    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { isLenient = false }.parse(text.trim().take(19))?.time
-}.getOrNull()
+private fun parseMs(text: String): Long? = parseCrmTime(text)
+
+/** The lead's usable number: mobile, else phone, whichever has at least ten digits. */
+private fun usablePhone(l: LeadEntity): String = listOf(l.mobileNo, l.phone).firstOrNull { phoneKey(it).isNotEmpty() }.orEmpty()
 
 /**
  * Who to ring next, best first: new leads nobody has called yet (older than two hours, oldest first), then leads with
@@ -53,7 +53,7 @@ fun nextToCall(
     }
     fun lastCall(l: LeadEntity): Long? {
         val byLead = lastOutgoingByLead[l.name]
-        val key = phoneKey(l.mobileNo.ifBlank { l.phone })
+        val key = phoneKey(usablePhone(l))
         val byPhone = if (key.isNotEmpty()) lastOutgoingByPhone[key] else null
         return listOfNotNull(byLead, byPhone).maxOrNull()
     }
@@ -64,20 +64,25 @@ fun nextToCall(
     val hot = mutableListOf<QueueItem>()
     val seen = HashSet<String>()
     for (l in leads) {
-        val phone = l.mobileNo.ifBlank { l.phone }
+        val phone = usablePhone(l)
         if (phoneKey(phone).isEmpty() || l.status.equals("Disqualified", ignoreCase = true)) continue
         val last = lastCall(l)
         val item = { reason: QueueReason -> QueueItem(l.name, l.leadName.ifBlank { l.name }, phone, l.status, reason) }
         val modified = parseMs(l.modified)
         when {
-            l.status.equals("New", ignoreCase = true) && last == null && modified != null && nowMs - modified >= TWO_HOURS_MS ->
+            l.status.equals("New", ignoreCase = true) && last == null && modified != null &&
+                nowMs - modified in TWO_HOURS_MS..NEW_WINDOW_MS ->
                 newUncalled += modified to item(QueueReason.NEW_UNCALLED)
             l.name in taskLeads -> followUps += item(QueueReason.FOLLOW_UP_DUE)
             (l.status.equals("Warm", ignoreCase = true) || l.status.equals("Qualified", ignoreCase = true)) &&
                 (last == null || nowMs - last >= WEEK_MS) -> hot += item(QueueReason.HOT_QUIET)
         }
     }
-    return (newUncalled.sortedBy { it.first }.map { it.second } + followUps + hot)
-        .filter { seen.add(it.leadName) }
-        .take(limit)
+    val news = newUncalled.sortedBy { it.first }.map { it.second }
+    val ordered = news + followUps + hot
+    // Every reason that has someone keeps at least one slot, so a long run of new leads cannot push the rest out.
+    val guaranteed = listOfNotNull(news.firstOrNull(), followUps.firstOrNull(), hot.firstOrNull())
+    val picked = (guaranteed + ordered).distinctBy { it.leadName }.take(limit).toSet()
+    val seenPhones = HashSet<String>()
+    return ordered.filter { it in picked }.filter { seen.add(it.leadName) && seenPhones.add(phoneKey(it.phone)) }
 }

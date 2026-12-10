@@ -45,4 +45,10 @@ class StaleTest {
         val leads = listOf(lead("old", "Warm", "2026-10-01 00:00:00"), lead("fresh", "Warm", "2026-12-09 00:00:00"), lead("done", "Disqualified", "2026-01-01 00:00:00"))
         assertEquals(listOf("old"), staleLeads(leads, now).map { it.name })
     }
+
+    @Test fun aClockFortyDaysFastIsNotTrusted() {
+        val fast = now + 40L * 24 * 3600_000
+        val leads = listOf(lead("a", "New", "2026-12-09 00:00:00"), lead("b", "Warm", "2026-11-01 00:00:00"))
+        assertEquals(0, staleLeads(leads, fast).size)
+    }
 }

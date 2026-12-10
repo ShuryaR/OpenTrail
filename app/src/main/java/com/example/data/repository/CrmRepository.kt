@@ -1062,7 +1062,9 @@ class CrmRepository(
         }
     }
 
-    private fun savePendingStatus(docname: String, status: String) {
+    private val pendingLock = Any()
+
+    private fun savePendingStatus(docname: String, status: String) = synchronized(pendingLock) {
         val pending = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null)).toMutableMap()
         pending[docname] = status
         metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(pending)).apply()
@@ -1072,24 +1074,37 @@ class CrmRepository(
      * After the leads were re-read from the CRM: try to send any status that could not go earlier, and keep the
      * agent's choice on screen for those still waiting. A status the CRM refuses is dropped.
      */
-    private suspend fun flushPendingLeadStatuses(service: FrappeApiService) {
+    private suspend fun flushPendingLeadStatuses(@Suppress("UNUSED_PARAMETER") readService: FrappeApiService) {
         val pending = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null))
         if (pending.isEmpty()) return
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return
+        // Writes need the CSRF-ensured service, like every other update.
+        val service = runCatching { ensureCsrfService(session).second }.getOrNull() ?: return
+        val resolved = mutableSetOf<String>()
         val stillWaiting = mutableMapOf<String, String>()
         for ((key, status) in pending) {
             val isDeal = key.startsWith("deal:")
             val docname = key.removePrefix("deal:")
-            val sent = runCatching { service.updateResource(if (isDeal) "CRM Deal" else "CRM Lead", docname, mapOf("status" to status)).isSuccessful }
+            val code = runCatching {
+                val resp = service.updateResource(if (isDeal) "CRM Deal" else "CRM Lead", docname, mapOf("status" to status))
+                if (resp.isSuccessful) 200 else resp.code()
+            }.getOrNull()
             when {
-                sent.getOrNull() == true -> Unit
-                sent.isSuccess -> Unit // the CRM refused it: do not retry forever
-                else -> {
+                code == 200 -> resolved += key
+                code != null && com.example.dashboard.dropPendingOn(code) -> resolved += key // the CRM refused it: do not retry forever
+                else -> { // offline, 5xx, expired session, rate limit: keep it and keep showing the agent's choice
                     stillWaiting[key] = status
                     if (isDeal) dealDao.updateStatus(docname, status) else leadDao.updateStatus(docname, status)
                 }
             }
         }
-        metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(stillWaiting)).apply()
+        synchronized(pendingLock) {
+            // Entries saved while this ran are kept; only what was sent or refused is removed.
+            val current = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null))
+            val settled = com.example.dashboard.settlePending(current, resolved, stillWaiting)
+            metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(settled)).apply()
+        }
     }
 
     /** Creates a CRM Lead for an unknown caller and links the call to it. */
@@ -1264,7 +1279,7 @@ class CrmRepository(
         val first = cleanName.substringBefore(' ')
         val last = cleanName.substringAfter(' ', "")
         // A number that already has a lead gets that lead, not a second one.
-        com.example.queue.duplicateLeads(log.phoneNumber, leadDao.getAll()).firstOrNull()?.let { existing ->
+        com.example.queue.linkableDuplicate(log.phoneNumber, leadDao.getAll())?.let { existing ->
             callLogDao.update(log.copy(referenceDoctype = "CRM Lead", referenceDocname = existing.name, matchedName = existing.leadName))
             if (log.frappeDocName.isNotBlank()) {
                 runCatching {

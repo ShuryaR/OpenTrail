@@ -78,7 +78,7 @@ fun FollowUpsTodayCard(
             }
             if (staleLeads > 0) {
                 TextButton(onClick = onOpenStale, modifier = Modifier.testTag("stale_leads_link")) {
-                    Text("$staleLeads leads untouched for 30+ days")
+                    Text(if (staleLeads == 1) "1 lead untouched for 30+ days" else "$staleLeads leads untouched for 30+ days")
                 }
             }
             if (due.calls.size > SHOWN) {

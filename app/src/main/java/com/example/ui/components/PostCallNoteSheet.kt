@@ -319,7 +319,7 @@ fun PostCallNoteSheet(
             if (wrapUpContext.leadDocname != null && wrapUpContext.attemptTimesMs.isNotEmpty()) {
                 val info = com.example.queue.attemptInfo(wrapUpContext.attemptTimesMs, java.util.TimeZone.getDefault())
                 Text(
-                    text = (if (info.overLimit) "" else "Next: ") + com.example.queue.attemptLabel(info),
+                    text = (if (info.overLimit) "" else "Next: ") + com.example.queue.attemptLabel(info, com.example.queue.dayPartOf(System.currentTimeMillis(), java.util.TimeZone.getDefault())),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (info.overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("attempt_label")

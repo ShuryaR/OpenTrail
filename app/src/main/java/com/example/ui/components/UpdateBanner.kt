@@ -36,7 +36,7 @@ fun UpdateBanner(update: UpdateInfo, onGet: () -> Unit, onDismiss: () -> Unit, m
                 modifier = Modifier.weight(1f)
             )
             TextButton(onClick = onGet) { Text("Get") }
-            TextButton(onClick = onDismiss) { Text("Later") }
+            TextButton(onClick = onDismiss) { Text("Dismiss") }
         }
     }
 }
