@@ -207,6 +207,27 @@ class CrmRepository(
         return ""
     }
 
+    /** The newer release to offer, at most one network check a day; null when current, dismissed, offline or unsure. */
+    suspend fun checkForUpdate(): com.example.update.UpdateInfo? = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val current = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+        val last = metaPrefs.getLong(KEY_UPDATE_CHECKED, 0L)
+        val found = if (com.example.update.shouldCheck(last, now)) {
+            val fresh = com.example.update.fetchLatestUpdate(current)
+            metaPrefs.edit().putLong(KEY_UPDATE_CHECKED, now).putString(KEY_UPDATE_FOUND, fresh?.let { "${it.version}\t${it.pageUrl}" }).apply()
+            fresh
+        } else {
+            metaPrefs.getString(KEY_UPDATE_FOUND, null)?.split('\t')?.takeIf { it.size == 2 }
+                ?.let { com.example.update.UpdateInfo(it[0], it[1]) }
+                ?.takeIf { com.example.update.isNewer(current, it.version) }
+        }
+        found?.takeUnless { it.version == metaPrefs.getString(KEY_UPDATE_DISMISSED, null) }
+    }
+
+    fun dismissUpdate(version: String) {
+        metaPrefs.edit().putString(KEY_UPDATE_DISMISSED, version).apply()
+    }
+
     private val metaPrefs by lazy { context.getSharedPreferences("crm_meta", Context.MODE_PRIVATE) }
     @Volatile private var leadStatusCache: List<com.example.dashboard.LeadStatusOption>? = null
 
@@ -1462,6 +1483,9 @@ class CrmRepository(
         private fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
 
         private const val KEY_LEAD_STATUSES = "lead_statuses"
+        private const val KEY_UPDATE_CHECKED = "update_checked_ms"
+        private const val KEY_UPDATE_FOUND = "update_found"
+        private const val KEY_UPDATE_DISMISSED = "update_dismissed"
         private const val KEY_PENDING_STATUSES = "pending_lead_statuses"
 
         internal fun formatVisitTime(ms: Long, zone: java.util.TimeZone): String =

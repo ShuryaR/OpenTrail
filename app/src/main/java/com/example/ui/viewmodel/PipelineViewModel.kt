@@ -431,6 +431,19 @@ class PipelineViewModel(
         _wrapUpContext.value = WrapUpContext()
     }
 
+    private val _update = MutableStateFlow<com.example.update.UpdateInfo?>(null)
+    /** A newer release to offer, or null. */
+    val update: StateFlow<com.example.update.UpdateInfo?> = _update
+
+    init {
+        viewModelScope.launch { _update.value = runCatching { repository.checkForUpdate() }.getOrNull() }
+    }
+
+    fun dismissUpdate() {
+        _update.value?.let { repository.dismissUpdate(it.version) }
+        _update.value = null
+    }
+
     /** The CRM's lead statuses for the wrap-up chips (no network). */
     fun leadStatusOptions() = repository.leadStatusOptions()
 

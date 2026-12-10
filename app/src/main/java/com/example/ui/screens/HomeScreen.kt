@@ -56,6 +56,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -328,6 +329,21 @@ fun HomeScreen(
                             exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
                         ) {
                         Column(verticalArrangement = Arrangement.spacedBy(dimens.listGap)) {
+                        val update by viewModel.update.collectAsState()
+                        update?.let { u ->
+                            com.example.ui.components.UpdateBanner(
+                                update = u,
+                                onGet = {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u.pageUrl))
+                                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                },
+                                onDismiss = { viewModel.dismissUpdate() }
+                            )
+                        }
                         DailyMomentumCard(
                             callsTodayCount = state.callsTodayCount,
                             dailyCallGoal = state.settings.dailyCallGoal,

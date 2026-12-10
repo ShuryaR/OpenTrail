@@ -86,9 +86,18 @@ jobs:
             echo "guardrail_notes=All security, keystore, and manifest privacy guardrails passed." >> "$GITHUB_OUTPUT"
           fi
 
+      # Robolectric downloads its android-all jars from Maven Central; cache them and retry once so a network blip
+      # does not fail the gate.
+      - name: Cache Robolectric jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
+          restore-keys: robolectric-
+
       - name: Run Unit & Robolectric Tests
         id: tests
-        run: gradle :app:testDebugUnitTest --no-daemon
+        run: gradle :app:testDebugUnitTest --no-daemon || gradle :app:testDebugUnitTest --no-daemon
 
       - name: Run Android Lint
         id: lint
