@@ -47,7 +47,12 @@ fun dashCallFromRow(row: Map<String, Any?>, timestampMs: Long, noteTitles: Map<S
 
 /** A lead or deal row as a [DashRecord] owned by [ownerField], falling back to the row's owner. */
 fun dashRecordFromRow(row: Map<String, Any?>, ownerField: String, createdMs: Long): DashRecord =
-    DashRecord(agent = row.str(ownerField).ifBlank { row.str("owner") }, createdMs = createdMs)
+    DashRecord(
+        agent = row.str(ownerField).ifBlank { row.str("owner") },
+        createdMs = createdMs,
+        source = row.str("source"),
+        status = row.str("status")
+    )
 
 /** Role names from a Frappe User document's `roles` child table (rows like `{"role": "Sales User"}`). */
 fun rolesFromUserDoc(doc: Map<String, Any?>): List<String> =

@@ -25,6 +25,8 @@ data class DashboardUiState(
     val lastUpdatedMs: Long? = null,
     val me: AgentStats? = null,
     val team: List<AgentStats> = emptyList(),
+    val bySource: List<com.example.dashboard.ConvRow> = emptyList(),
+    val byAgent: List<com.example.dashboard.ConvRow> = emptyList(),
     val selectedAgent: String? = null,
     val dailyGoal: Int = 50
 )
@@ -98,7 +100,7 @@ class DashboardViewModel(private val repository: CrmRepository) : ViewModel() {
     private fun recompute() {
         val loaded = data ?: return
         val view = buildDashboardView(loaded, _state.value.period, me, System.currentTimeMillis())
-        _state.update { it.copy(me = view.me, team = view.team) }
+        _state.update { it.copy(me = view.me, team = view.team, bySource = view.bySource, byAgent = view.byAgent) }
     }
 
     class Factory(private val repository: CrmRepository) : ViewModelProvider.Factory {

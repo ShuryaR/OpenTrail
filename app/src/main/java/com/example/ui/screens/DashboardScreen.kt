@@ -111,6 +111,10 @@ fun DashboardScreen(viewModel: DashboardViewModel, onBack: () -> Unit) {
                     item { FunnelCard(shown) }
                     item { OutcomesBar(shown.current) }
                     item { TalkTimeCard(shown) }
+                    if (state.isManager && state.showTeam) {
+                        item { com.example.ui.components.dashboard.ConversionCard("Leads by source", state.bySource) }
+                        item { com.example.ui.components.dashboard.ConversionCard("Leads by owner", state.byAgent) }
+                    }
                 }
 
                 state.lastUpdatedMs?.let { updated ->

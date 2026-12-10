@@ -1405,7 +1405,7 @@ class CrmRepository(
 
                     val callFields = "[\"name\",\"id\",\"type\",\"status\",\"duration\",\"caller\",\"receiver\",\"owner\",\"note\",\"start_time\",\"creation\",\"from\",\"to\",\"reference_docname\"]"
                     val calls = async { readAll("CRM Call Log", callFields, ownerFilters("caller", "receiver", "owner")) }
-                    val leads = async { readAll("CRM Lead", "[\"name\",\"lead_owner\",\"owner\",\"creation\"]", ownerFilters("lead_owner", "owner"), "Lead") }
+                    val leads = async { readAll("CRM Lead", "[\"name\",\"lead_owner\",\"owner\",\"creation\",\"source\",\"status\"]", ownerFilters("lead_owner", "owner"), "Lead") }
                     val deals = async { readAll("CRM Deal", "[\"name\",\"deal_owner\",\"owner\",\"creation\"]", ownerFilters("deal_owner", "owner"), "Opportunity") }
                     val notes = async {
                         // Outcomes live in the title of the note each call links to. If notes cannot be read the
