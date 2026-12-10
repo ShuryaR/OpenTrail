@@ -207,8 +207,65 @@ class CrmRepository(
         return ""
     }
 
+    /** The newer release to offer, at most one network check a day; null when current, dismissed, offline or unsure. */
+    suspend fun checkForUpdate(): com.example.update.UpdateInfo? = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val current = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+        val last = metaPrefs.getLong(KEY_UPDATE_CHECKED, 0L)
+        val found = if (com.example.update.shouldCheck(last, now)) {
+            val fresh = com.example.update.fetchLatestUpdate(current)
+            metaPrefs.edit().putLong(KEY_UPDATE_CHECKED, now).putString(KEY_UPDATE_FOUND, fresh?.let { "${it.version}\t${it.pageUrl}" }).apply()
+            fresh
+        } else {
+            metaPrefs.getString(KEY_UPDATE_FOUND, null)?.split('\t')?.takeIf { it.size == 2 }
+                ?.let { com.example.update.UpdateInfo(it[0], it[1]) }
+                ?.takeIf { com.example.update.isNewer(current, it.version) }
+        }
+        found?.takeUnless { it.version == metaPrefs.getString(KEY_UPDATE_DISMISSED, null) }
+    }
+
+    fun dismissUpdate(version: String) {
+        metaPrefs.edit().putString(KEY_UPDATE_DISMISSED, version).apply()
+    }
+
     private val metaPrefs by lazy { context.getSharedPreferences("crm_meta", Context.MODE_PRIVATE) }
     @Volatile private var leadStatusCache: List<com.example.dashboard.LeadStatusOption>? = null
+    @Volatile private var dealStageCache: List<com.example.dashboard.LeadStatusOption>? = null
+
+    /** The CRM's deal stages (cached; the built-in nine until the CRM has been reached). No network. */
+    fun dealStageOptions(): List<com.example.dashboard.LeadStatusOption> =
+        dealStageCache
+            ?: (com.example.dashboard.decodeLeadStatuses(metaPrefs.getString(KEY_DEAL_STAGES, null)).takeIf { it.isNotEmpty() }
+                ?: com.example.dashboard.BUILT_IN_DEAL_STAGES).also { dealStageCache = it }
+
+    private suspend fun refreshDealStages(service: FrappeApiService) {
+        runCatching {
+            val resp = service.listResources("CRM Deal Status", "[\"name\",\"position\",\"type\"]", 100, 0, "position asc")
+            if (!resp.isSuccessful) return
+            val fresh = resp.body()?.data.orEmpty().mapNotNull { com.example.dashboard.leadStatusFromRow(it) }
+            if (fresh.isEmpty()) return
+            dealStageCache = fresh
+            metaPrefs.edit().putString(KEY_DEAL_STAGES, com.example.dashboard.encodeLeadStatuses(fresh)).apply()
+        }
+    }
+
+    suspend fun dealStatusOf(docname: String): String? = dealDao.getByName(docname)?.status
+
+    /** Moves a deal to [status] here first, then in the CRM; with no signal it is kept and sent on the next sync. */
+    suspend fun updateDealStatus(docname: String, status: String): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        dealDao.updateStatus(docname, status)
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext RepoResult.Success(Unit)
+        val (_, service) = ensureCsrfService(session)
+        runCatching {
+            val resp = service.updateResource("CRM Deal", docname, mapOf("status" to status))
+            if (resp.isSuccessful) RepoResult.Success(Unit)
+            else RepoResult.Error("Deal stage saved locally; CRM said ${extractFrappeError(resp.code(), resp.errorBody()?.string())}")
+        }.getOrElse {
+            savePendingStatus(com.example.dashboard.pendingKeyForDeal(docname), status)
+            RepoResult.Error("Deal stage saved here; it will be sent to the CRM when you are back online.")
+        }
+    }
 
     /**
      * The CRM's lead statuses for the wrap-up chips: the last list read from the CRM (kept in memory and on the
@@ -238,6 +295,7 @@ class CrmRepository(
         }
         val service = FrappeClientFactory.createService(session)
         refreshLeadStatuses(service)
+        refreshDealStages(service)
 
         runCatching {
             _syncStage.value = "Syncing CRM Leads…"
@@ -293,6 +351,7 @@ class CrmRepository(
                 }.filter { it.name.isNotBlank() }
                 dealDao.clearAll()
                 dealDao.upsertAll(deals)
+                flushPendingLeadStatuses(service) // a deal stage still waiting must survive this re-read
             }
 
             // 3. Contacts
@@ -1003,7 +1062,9 @@ class CrmRepository(
         }
     }
 
-    private fun savePendingStatus(docname: String, status: String) {
+    private val pendingLock = Any()
+
+    private fun savePendingStatus(docname: String, status: String) = synchronized(pendingLock) {
         val pending = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null)).toMutableMap()
         pending[docname] = status
         metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(pending)).apply()
@@ -1013,19 +1074,37 @@ class CrmRepository(
      * After the leads were re-read from the CRM: try to send any status that could not go earlier, and keep the
      * agent's choice on screen for those still waiting. A status the CRM refuses is dropped.
      */
-    private suspend fun flushPendingLeadStatuses(service: FrappeApiService) {
+    private suspend fun flushPendingLeadStatuses(@Suppress("UNUSED_PARAMETER") readService: FrappeApiService) {
         val pending = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null))
         if (pending.isEmpty()) return
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return
+        // Writes need the CSRF-ensured service, like every other update.
+        val service = runCatching { ensureCsrfService(session).second }.getOrNull() ?: return
+        val resolved = mutableSetOf<String>()
         val stillWaiting = mutableMapOf<String, String>()
-        for ((docname, status) in pending) {
-            val sent = runCatching { service.updateResource("CRM Lead", docname, mapOf("status" to status)).isSuccessful }
+        for ((key, status) in pending) {
+            val isDeal = key.startsWith("deal:")
+            val docname = key.removePrefix("deal:")
+            val code = runCatching {
+                val resp = service.updateResource(if (isDeal) "CRM Deal" else "CRM Lead", docname, mapOf("status" to status))
+                if (resp.isSuccessful) 200 else resp.code()
+            }.getOrNull()
             when {
-                sent.getOrNull() == true -> Unit
-                sent.isSuccess -> Unit // the CRM refused it: do not retry forever
-                else -> { stillWaiting[docname] = status; leadDao.updateStatus(docname, status) }
+                code == 200 -> resolved += key
+                code != null && com.example.dashboard.dropPendingOn(code) -> resolved += key // the CRM refused it: do not retry forever
+                else -> { // offline, 5xx, expired session, rate limit: keep it and keep showing the agent's choice
+                    stillWaiting[key] = status
+                    if (isDeal) dealDao.updateStatus(docname, status) else leadDao.updateStatus(docname, status)
+                }
             }
         }
-        metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(stillWaiting)).apply()
+        synchronized(pendingLock) {
+            // Entries saved while this ran are kept; only what was sent or refused is removed.
+            val current = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null))
+            val settled = com.example.dashboard.settlePending(current, resolved, stillWaiting)
+            metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(settled)).apply()
+        }
     }
 
     /** Creates a CRM Lead for an unknown caller and links the call to it. */
@@ -1199,6 +1278,19 @@ class CrmRepository(
         val cleanName = fullName.trim()
         val first = cleanName.substringBefore(' ')
         val last = cleanName.substringAfter(' ', "")
+        // A number that already has a lead gets that lead, not a second one.
+        com.example.queue.linkableDuplicate(log.phoneNumber, leadDao.getAll())?.let { existing ->
+            callLogDao.update(log.copy(referenceDoctype = "CRM Lead", referenceDocname = existing.name, matchedName = existing.leadName))
+            if (log.frappeDocName.isNotBlank()) {
+                runCatching {
+                    service.updateResource(
+                        "CRM Call Log", log.frappeDocName,
+                        mapOf("reference_doctype" to "CRM Lead", "reference_docname" to existing.name)
+                    )
+                }
+            }
+            return@withContext RepoResult.Success(existing.name)
+        }
         runCatching {
             val payload = buildMap<String, Any?> {
                 put("first_name", first)
@@ -1328,7 +1420,7 @@ class CrmRepository(
 
                     val callFields = "[\"name\",\"id\",\"type\",\"status\",\"duration\",\"caller\",\"receiver\",\"owner\",\"note\",\"start_time\",\"creation\",\"from\",\"to\",\"reference_docname\"]"
                     val calls = async { readAll("CRM Call Log", callFields, ownerFilters("caller", "receiver", "owner")) }
-                    val leads = async { readAll("CRM Lead", "[\"name\",\"lead_owner\",\"owner\",\"creation\"]", ownerFilters("lead_owner", "owner"), "Lead") }
+                    val leads = async { readAll("CRM Lead", "[\"name\",\"lead_owner\",\"owner\",\"creation\",\"source\",\"status\"]", ownerFilters("lead_owner", "owner"), "Lead") }
                     val deals = async { readAll("CRM Deal", "[\"name\",\"deal_owner\",\"owner\",\"creation\"]", ownerFilters("deal_owner", "owner"), "Opportunity") }
                     val notes = async {
                         // Outcomes live in the title of the note each call links to. If notes cannot be read the
@@ -1462,6 +1554,10 @@ class CrmRepository(
         private fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
 
         private const val KEY_LEAD_STATUSES = "lead_statuses"
+        private const val KEY_DEAL_STAGES = "deal_stages"
+        private const val KEY_UPDATE_CHECKED = "update_checked_ms"
+        private const val KEY_UPDATE_FOUND = "update_found"
+        private const val KEY_UPDATE_DISMISSED = "update_dismissed"
         private const val KEY_PENDING_STATUSES = "pending_lead_statuses"
 
         internal fun formatVisitTime(ms: Long, zone: java.util.TimeZone): String =

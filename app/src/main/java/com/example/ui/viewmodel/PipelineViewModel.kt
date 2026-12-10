@@ -45,10 +45,14 @@ data class DialerCrmMatch(
 data class WrapUpContext(
     val leadDocname: String? = null,
     val leadStatus: String? = null,
+    val dealDocname: String? = null,
+    val dealStatus: String? = null,
     val openTasks: List<TaskEntity> = emptyList(),
     val backlogActive: Boolean = false,
     val backlogRemaining: Int = 0,
-    val creatingLead: Boolean = false
+    val creatingLead: Boolean = false,
+    /** When the agent has rung this lead (outgoing), including the call being wrapped up. */
+    val attemptTimesMs: List<Long> = emptyList()
 )
 
 data class PipelineUiState(
@@ -64,6 +68,9 @@ data class PipelineUiState(
     val callsTodayCount: Int = 0,
     /** Every task, unaffected by the search box (the Follow-ups card must not change while typing). */
     val allTasks: List<TaskEntity> = emptyList(),
+    /** Unfiltered leads and calls, for the Next-to-call queue (the filtered lists change with search and chips). */
+    val allLeads: List<LeadEntity> = emptyList(),
+    val allCalls: List<CallLogEntity> = emptyList(),
     /** Of today's counted conversations: first calls to a contact, and calls to one already called before. */
     val newCallsToday: Int = 0,
     val followUpCallsToday: Int = 0,
@@ -176,8 +183,10 @@ class PipelineViewModel(
                 it.phone.lowercase().contains(q)
         }
 
+        val staleNames: Set<String> = if (filters.leadStatus == com.example.queue.STALE_FILTER) staleNamesFor(data.leads) else emptySet()
         val filteredLeads = data.leads.filter { lead ->
             val matchesStatus = filters.leadStatus == "All" ||
+                (filters.leadStatus == com.example.queue.STALE_FILTER && lead.name in staleNames) ||
                 lead.status.equals(filters.leadStatus, ignoreCase = true)
             val matchesQuery = q.isBlank() ||
                 lead.leadName.lowercase().contains(q) ||
@@ -220,6 +229,8 @@ class PipelineViewModel(
             pendingSyncCount = pendingCount,
             callsTodayCount = callsTodayCount,
             allTasks = data.tasks,
+            allLeads = data.leads,
+            allCalls = data.calls,
             newCallsToday = kinds.newCalls,
             followUpCallsToday = kinds.followUps,
             unloggedCallsCount = unloggedCount,
@@ -380,9 +391,23 @@ class PipelineViewModel(
                 !it.isCompleted && it.referenceDocname == docname
             }
         }
+        val isDeal = !docname.isNullOrBlank() && (doctype == "CRM Deal" || doctype == "Opportunity")
+        val attempts = if (!isLead) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val key = com.example.queue.phoneKey(call.phoneNumber)
+            val mine = repository.allCallLogsFlow.first().filter {
+                it.direction.equals("OUTGOING", ignoreCase = true) &&
+                    // linked to this lead; a call linked to something else is not an attempt even on a shared number
+                    (it.referenceDocname == docname ||
+                        (it.referenceDocname.isNullOrBlank() && key.isNotEmpty() && com.example.queue.phoneKey(it.phoneNumber) == key))
+            }.map { com.example.queue.AttemptCall(it.timestampMs, it.durationSeconds >= com.example.data.local.MIN_CONVERSATION_SECONDS) }
+            com.example.queue.attemptTimesSinceConversation(mine)
+        }
         return WrapUpContext(
+            attemptTimesMs = attempts,
             leadDocname = if (isLead) docname else null,
             leadStatus = if (isLead) repository.leadStatusOf(docname!!) else null,
+            dealDocname = if (isDeal) docname else null,
+            dealStatus = if (isDeal) repository.dealStatusOf(docname!!) else null,
             openTasks = openTasks,
             backlogActive = backlogActive,
             backlogRemaining = if (backlogActive) remainingBacklog(excluding = call.id) else 0
@@ -431,8 +456,36 @@ class PipelineViewModel(
         _wrapUpContext.value = WrapUpContext()
     }
 
+    private val _update = MutableStateFlow<com.example.update.UpdateInfo?>(null)
+    /** A newer release to offer, or null. */
+    val update: StateFlow<com.example.update.UpdateInfo?> = _update
+
+    init {
+        viewModelScope.launch { _update.value = runCatching { repository.checkForUpdate() }.getOrNull() }
+    }
+
+    private var staleFor: List<LeadEntity>? = null
+    private var staleSet: Set<String> = emptySet()
+
+    /** The stale lead names, recomputed only when the lead list itself changes (not on every keystroke or sync tick). */
+    private fun staleNamesFor(leads: List<LeadEntity>): Set<String> {
+        if (staleFor !== leads) {
+            staleSet = com.example.queue.staleLeads(leads, System.currentTimeMillis()).map { it.name }.toSet()
+            staleFor = leads
+        }
+        return staleSet
+    }
+
+    fun dismissUpdate() {
+        _update.value?.let { repository.dismissUpdate(it.version) }
+        _update.value = null
+    }
+
     /** The CRM's lead statuses for the wrap-up chips (no network). */
     fun leadStatusOptions() = repository.leadStatusOptions()
+
+    /** The CRM's deal stages for the wrap-up (no network). */
+    fun dealStageOptions() = repository.dealStageOptions()
 
     fun submitWrapUp(
         callLogId: Long,
@@ -440,7 +493,8 @@ class PipelineViewModel(
         note: String?,
         nextFollowUpDate: String?,
         completeTaskNames: Set<String> = emptySet(),
-        newLeadStatus: String? = null
+        newLeadStatus: String? = null,
+        newDealStage: String? = null
     ) {
         // A second tap while the first save is still talking to the CRM would save the wrap-up twice.
         if (wrapUpSaving) return
@@ -452,6 +506,10 @@ class PipelineViewModel(
             val ctx = _wrapUpContext.value
             if (newLeadStatus != null && ctx.leadDocname != null) {
                 val res = repository.updateLeadStatus(ctx.leadDocname, newLeadStatus)
+                if (res is RepoResult.Error) _statusMessage.value = res.message
+            }
+            if (newDealStage != null && ctx.dealDocname != null) {
+                val res = repository.updateDealStatus(ctx.dealDocname, newDealStage)
                 if (res is RepoResult.Error) _statusMessage.value = res.message
             }
             ctx.openTasks.filter { it.name in completeTaskNames }.forEach { task ->
@@ -479,12 +537,13 @@ class PipelineViewModel(
         if (fullName.isBlank()) return
         viewModelScope.launch {
             _wrapUpContext.value = _wrapUpContext.value.copy(creatingLead = true)
+            val existing = com.example.queue.linkableDuplicate(call.phoneNumber, repository.leadsFlow.first())
             when (val res = repository.createLeadFromCall(call.id, fullName)) {
                 is RepoResult.Success -> {
                     val updated = callLogDao.getById(call.id)
                     _wrapUpCallLog.value = updated
                     _wrapUpContext.value = if (updated != null) buildWrapUpContext(updated) else WrapUpContext()
-                    showPeakEndConfirmation("Lead created in Frappe CRM")
+                    showPeakEndConfirmation(if (existing != null) "Linked to existing lead ${existing.leadName}" else "Lead created in Frappe CRM")
                 }
                 is RepoResult.Error -> {
                     _wrapUpContext.value = _wrapUpContext.value.copy(creatingLead = false)

@@ -56,6 +56,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -328,6 +329,21 @@ fun HomeScreen(
                             exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
                         ) {
                         Column(verticalArrangement = Arrangement.spacedBy(dimens.listGap)) {
+                        val update by viewModel.update.collectAsState()
+                        update?.let { u ->
+                            com.example.ui.components.UpdateBanner(
+                                update = u,
+                                onGet = {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u.pageUrl))
+                                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                },
+                                onDismiss = { viewModel.dismissUpdate() }
+                            )
+                        }
                         DailyMomentumCard(
                             callsTodayCount = state.callsTodayCount,
                             dailyCallGoal = state.settings.dailyCallGoal,
@@ -380,10 +396,26 @@ fun HomeScreen(
                                             System.currentTimeMillis(), java.util.TimeZone.getDefault()
                                         )
                                     }
+                                    val staleCount = remember(state.allLeads, dayKey) {
+                                        com.example.queue.staleLeads(state.allLeads, System.currentTimeMillis()).size
+                                    }
                                     com.example.ui.components.FollowUpsTodayCard(
                                         due = dueToday,
+                                        staleLeads = staleCount,
+                                        onOpenStale = {
+                                            viewModel.selectLeadStatus(com.example.queue.STALE_FILTER)
+                                            viewModel.selectTab(HomeTab.LEADS)
+                                        },
                                         onCall = { phone -> viewModel.placeCall(context, phone) },
                                         onOpenTasks = { viewModel.selectTab(HomeTab.TASKS) },
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
+                                    val queue = remember(state.allLeads, state.allCalls, dueToday, dayKey) {
+                                        com.example.queue.nextToCall(state.allLeads, state.allCalls, dueToday.calls, System.currentTimeMillis(), limit = 3)
+                                    }
+                                    com.example.ui.components.NextToCallCard(
+                                        items = queue,
+                                        onCall = { phone -> viewModel.placeCall(context, phone) },
                                         modifier = Modifier.padding(bottom = 8.dp)
                                     )
                                     Box(modifier = Modifier.weight(1f)) {
@@ -419,6 +451,7 @@ fun HomeScreen(
                                     onCall = { phone -> viewModel.placeCall(context, phone) },
                                     onOpenLead = { lead -> onOpenRecord("CRM Lead", lead.name) },
                                     onRefresh = { viewModel.refreshPipeline() },
+                                    statuses = listOf("All") + viewModel.leadStatusOptions().map { it.name } + com.example.queue.STALE_FILTER,
                                     insights = remember(state.leads, state.recentCalls, state.tasks) {
                                         com.example.ui.screens.buildLeadInsights(
                                             state.leads, state.recentCalls, state.tasks, System.currentTimeMillis()
@@ -475,8 +508,9 @@ fun HomeScreen(
             callLog = callLog,
             wrapUpContext = wrapUpContext,
             statusOptions = viewModel.leadStatusOptions(),
-            onSave = { disp, note, followUp, doneTasks, leadStatus ->
-                viewModel.submitWrapUp(callLog.id, disp, note, followUp, doneTasks, leadStatus)
+            dealStageOptions = viewModel.dealStageOptions(),
+            onSave = { disp, note, followUp, doneTasks, leadStatus, dealStage ->
+                viewModel.submitWrapUp(callLog.id, disp, note, followUp, doneTasks, leadStatus, dealStage)
             },
             onSkip = { viewModel.skipWrapUp() },
             onCreateLead = { viewModel.createLeadForWrapUp(it) },

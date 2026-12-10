@@ -17,7 +17,7 @@ data class DashCall(
 )
 
 /** A lead or deal created at [createdMs] and owned by [agent]. */
-data class DashRecord(val agent: String, val createdMs: Long)
+data class DashRecord(val agent: String, val createdMs: Long, val source: String = "", val status: String = "")
 
 data class PeriodStats(
     val callsMade: Int = 0,

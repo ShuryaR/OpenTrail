@@ -12,6 +12,9 @@ interface LeadDao {
     @Query("SELECT * FROM leads ORDER BY modified DESC")
     fun observeAll(): Flow<List<LeadEntity>>
 
+    @Query("SELECT * FROM leads")
+    suspend fun getAll(): List<LeadEntity>
+
     @Query("SELECT * FROM leads WHERE name = :name LIMIT 1")
     fun observeByName(name: String): Flow<LeadEntity?>
 
@@ -41,6 +44,12 @@ interface DealDao {
 
     @Query("SELECT * FROM deals WHERE name = :name LIMIT 1")
     fun observeByName(name: String): Flow<DealEntity?>
+
+    @Query("SELECT * FROM deals WHERE name = :name LIMIT 1")
+    suspend fun getByName(name: String): DealEntity?
+
+    @Query("UPDATE deals SET status = :status, dealStage = :status WHERE name = :name")
+    suspend fun updateStatus(name: String, status: String)
 
     @Query("SELECT * FROM deals WHERE normalizedPhone = :normalizedPhone ORDER BY modified DESC LIMIT 1")
     suspend fun findByNormalizedPhone(normalizedPhone: String): DealEntity?
