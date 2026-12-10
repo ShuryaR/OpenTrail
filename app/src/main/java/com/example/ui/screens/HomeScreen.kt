@@ -369,18 +369,34 @@ fun HomeScreen(
                                 )
                             } else {
                             when (state.selectedTab) {
-                                HomeTab.RECENTS -> RecentsTabContent(
-                                    calls = state.recentCalls,
-                                    playbackState = state.playbackState,
-                                    onCall = { phone -> viewModel.placeCall(context, phone) },
-                                    onOpenRecord = onOpenRecord,
-                                    onAddNote = { callId -> viewModel.openWrapUpForCall(callId) },
-                                    onRetrySync = { callId -> viewModel.retryCallLog(callId) },
-                                    onToggleAudio = { callLog -> viewModel.toggleAudioPlayback(callLog) },
-                                    onSeekAudio = { pos -> viewModel.seekAudio(pos) },
-                                    onCycleSpeed = { viewModel.cycleAudioSpeed() },
-                                    onOpenDialer = { showDialerSheet = true }
-                                )
+                                HomeTab.RECENTS -> Column(modifier = Modifier.fillMaxSize()) {
+                                    val dueToday = remember(state.tasks, state.leads, state.deals, state.contacts) {
+                                        com.example.tasks.dueToday(
+                                            enrichTasks(state.tasks, state.leads, state.deals, state.contacts),
+                                            System.currentTimeMillis(), java.util.TimeZone.getDefault()
+                                        )
+                                    }
+                                    com.example.ui.components.FollowUpsTodayCard(
+                                        due = dueToday,
+                                        onCall = { phone -> viewModel.placeCall(context, phone) },
+                                        onOpenTasks = { viewModel.selectTab(HomeTab.TASKS) },
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        RecentsTabContent(
+                                            calls = state.recentCalls,
+                                            playbackState = state.playbackState,
+                                            onCall = { phone -> viewModel.placeCall(context, phone) },
+                                            onOpenRecord = onOpenRecord,
+                                            onAddNote = { callId -> viewModel.openWrapUpForCall(callId) },
+                                            onRetrySync = { callId -> viewModel.retryCallLog(callId) },
+                                            onToggleAudio = { callLog -> viewModel.toggleAudioPlayback(callLog) },
+                                            onSeekAudio = { pos -> viewModel.seekAudio(pos) },
+                                            onCycleSpeed = { viewModel.cycleAudioSpeed() },
+                                            onOpenDialer = { showDialerSheet = true }
+                                        )
+                                    }
+                                }
 
                                 HomeTab.TASKS -> TasksTabContent(
                                     tasks = remember(state.tasks, state.leads, state.deals, state.contacts) {
