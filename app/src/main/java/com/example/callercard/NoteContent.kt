@@ -3,7 +3,8 @@ package com.example.callercard
 import com.example.dashboard.Outcome
 import com.example.dashboard.outcomeOf
 
-data class ParsedNote(val outcome: Outcome, val text: String)
+/** [label] is the wrap-up label exactly as written (e.g. "Warm"); "" when there is none. */
+data class ParsedNote(val outcome: Outcome, val text: String, val label: String = "")
 
 private val TAG = Regex("<[^>]*>")
 private val SPACES = Regex("\\s+")
@@ -24,6 +25,7 @@ fun parseNoteContent(title: String?, contentHtml: String?): ParsedNote {
         .replace(SPACES, " ")
         .trim()
     val outcome = outcomeOf(title, plain)
+    val label = com.example.dashboard.outcomeLabelOf(title, plain)
     val text = if (outcome != Outcome.NONE) plain.replaceFirst(PREFIX, "") else plain
-    return ParsedNote(outcome, text.trim())
+    return ParsedNote(outcome, text.trim(), label)
 }

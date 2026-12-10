@@ -89,8 +89,8 @@ fun PostCallNoteSheet(
     var doneTasks by remember(callLog.id) { mutableStateOf(setOf<String>()) }
 
     // The call's outcome IS the CRM lead status the rep picks; for a lead it also moves the lead (unless switched off).
-    val callStatuses = remember(statusOptions) { com.example.dashboard.callStatusOptions(statusOptions).map { it.name } }
-    var applyLeadStatus by remember(callLog.id) { mutableStateOf(true) }
+    // An old or unknown disposition already on the call stays visible as a chip so it can be cleared.
+    val callStatuses = com.example.dashboard.wrapUpChips(statusOptions, selectedDisposition)
     val suggestedStatus: String? = com.example.dashboard.wrapUpStatusChange(
         selected = selectedDisposition,
         hasLead = wrapUpContext.leadDocname != null,
@@ -98,6 +98,10 @@ fun PostCallNoteSheet(
         apply = true,
         options = statusOptions
     )
+    // Ticked by default only for a move forward; the agent can tick it by hand for anything else.
+    var applyLeadStatus by remember(callLog.id, suggestedStatus) {
+        mutableStateOf(suggestedStatus != null && com.example.dashboard.statusPreTicked(wrapUpContext.leadStatus, suggestedStatus, statusOptions))
+    }
 
     // A conclusive outcome pre-ticks the open tasks for this record; the rep can untick them.
     LaunchedEffect(selectedDisposition) {
@@ -190,7 +194,7 @@ fun PostCallNoteSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 callStatuses.forEach { disp ->
-                    val selected = selectedDisposition == disp
+                    val selected = selectedDisposition.equals(disp, ignoreCase = true)
                     FilterChip(
                         selected = selected,
                         onClick = {
@@ -296,7 +300,8 @@ fun PostCallNoteSheet(
                         modifier = Modifier.testTag("wrap_up_lead_status_check")
                     )
                     Text(
-                        text = "Update lead status: ${wrapUpContext.leadStatus} → $suggestedStatus",
+                        text = if (wrapUpContext.leadStatus.isNullOrBlank()) "Update lead status → $suggestedStatus"
+                        else "Update lead status: ${wrapUpContext.leadStatus} → $suggestedStatus",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }

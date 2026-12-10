@@ -107,7 +107,7 @@ fun DailyMomentumCard(
             )
             if (newCallsToday + followUpCallsToday > 0) {
                 Text(
-                    text = "Today: $followUpCallsToday follow-up${if (followUpCallsToday == 1) "" else "s"} · $newCallsToday new",
+                    text = "Today's conversations: $followUpCallsToday follow-up${if (followUpCallsToday == 1) "" else "s"} · $newCallsToday new",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp).testTag("call_kind_split")

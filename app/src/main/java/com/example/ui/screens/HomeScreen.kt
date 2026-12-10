@@ -372,9 +372,11 @@ fun HomeScreen(
                             } else {
                             when (state.selectedTab) {
                                 HomeTab.RECENTS -> Column(modifier = Modifier.fillMaxSize()) {
-                                    val dueToday = remember(state.tasks, state.leads, state.deals, state.contacts) {
+                                    // The day key makes the card roll over at midnight even if nothing else changed.
+                                    val dayKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                                    val dueToday = remember(state.allTasks, state.leads, state.deals, state.contacts, dayKey) {
                                         com.example.tasks.dueToday(
-                                            enrichTasks(state.tasks, state.leads, state.deals, state.contacts),
+                                            enrichTasks(state.allTasks, state.leads, state.deals, state.contacts),
                                             System.currentTimeMillis(), java.util.TimeZone.getDefault()
                                         )
                                     }

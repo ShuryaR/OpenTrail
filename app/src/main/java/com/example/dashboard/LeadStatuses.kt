@@ -75,3 +75,41 @@ fun wrapUpStatusChange(
     if (choice.equals("New", ignoreCase = true)) return null
     return choice.takeUnless { it.equals(currentStatus?.trim(), ignoreCase = true) }
 }
+
+private fun progressRank(type: String): Int = when (type.trim().lowercase()) {
+    "open" -> 0
+    "ongoing", "on hold" -> 1
+    "won", "lost" -> 2
+    else -> 0
+}
+
+/**
+ * Whether the wrap-up should tick "update lead status" by default: only for a move forward. A lead that is already
+ * Won or Lost is never moved by default, and a no-answer call never pulls a good lead backwards. The agent can
+ * still tick it by hand.
+ */
+fun statusPreTicked(current: String?, next: String, options: List<LeadStatusOption>): Boolean {
+    val cur = options.firstOrNull { it.name.equals(current?.trim(), ignoreCase = true) } ?: return true
+    val nxt = options.firstOrNull { it.name.equals(next.trim(), ignoreCase = true) } ?: return false
+    if (cur.name.equals("New", ignoreCase = true)) return true
+    val curRank = progressRank(cur.type)
+    if (curRank >= 2) return false
+    val nextRank = progressRank(nxt.type)
+    return nextRank > curRank || (nextRank == curRank && nxt.position > cur.position)
+}
+
+/** The wrap-up chips: the CRM statuses, plus an old or unknown disposition already on the call so it stays visible and clearable. */
+fun wrapUpChips(options: List<LeadStatusOption>, selected: String?): List<String> {
+    val names = callStatusOptions(options).map { it.name }
+    val extra = selected?.trim().orEmpty()
+    return if (extra.isNotEmpty() && names.none { it.equals(extra, ignoreCase = true) }) names + extra else names
+}
+
+/** Lead statuses that could not be sent (no signal), as `lead<TAB>status` lines, to be sent on the next sync. */
+fun encodePendingStatuses(map: Map<String, String>): String = map.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+
+fun decodePendingStatuses(text: String?): Map<String, String> =
+    text.orEmpty().lines().mapNotNull { line ->
+        val parts = line.split('\t')
+        if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) parts[0] to parts[1] else null
+    }.toMap()

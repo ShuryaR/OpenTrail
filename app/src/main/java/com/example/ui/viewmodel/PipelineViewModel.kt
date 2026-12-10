@@ -62,6 +62,8 @@ data class PipelineUiState(
     val contacts: List<ContactEntity> = emptyList(),
     val pendingSyncCount: Int = 0,
     val callsTodayCount: Int = 0,
+    /** Every task, unaffected by the search box (the Follow-ups card must not change while typing). */
+    val allTasks: List<TaskEntity> = emptyList(),
     /** Of today's counted conversations: first calls to a contact, and calls to one already called before. */
     val newCallsToday: Int = 0,
     val followUpCallsToday: Int = 0,
@@ -217,6 +219,7 @@ class PipelineViewModel(
             contacts = filteredContacts,
             pendingSyncCount = pendingCount,
             callsTodayCount = callsTodayCount,
+            allTasks = data.tasks,
             newCallsToday = kinds.newCalls,
             followUpCallsToday = kinds.followUps,
             unloggedCallsCount = unloggedCount,
@@ -439,7 +442,11 @@ class PipelineViewModel(
         completeTaskNames: Set<String> = emptySet(),
         newLeadStatus: String? = null
     ) {
+        // A second tap while the first save is still talking to the CRM would save the wrap-up twice.
+        if (wrapUpSaving) return
+        wrapUpSaving = true
         viewModelScope.launch {
+          try {
             repository.updatePostCallWrapUp(callLogId, disposition, note, nextFollowUpDate)
 
             val ctx = _wrapUpContext.value
@@ -459,8 +466,13 @@ class PipelineViewModel(
                 _wrapUpContext.value = WrapUpContext()
                 showPeakEndConfirmation("Wrap-up saved & queued for Frappe CRM")
             }
+          } finally {
+            wrapUpSaving = false
+          }
         }
     }
+
+    private var wrapUpSaving = false
 
     fun createLeadForWrapUp(fullName: String) {
         val call = _wrapUpCallLog.value ?: return

@@ -216,8 +216,8 @@ class CrmRepository(
      */
     fun leadStatusOptions(): List<com.example.dashboard.LeadStatusOption> =
         leadStatusCache
-            ?: com.example.dashboard.decodeLeadStatuses(metaPrefs.getString(KEY_LEAD_STATUSES, null)).takeIf { it.isNotEmpty() }
-            ?: com.example.dashboard.BUILT_IN_LEAD_STATUSES
+            ?: (com.example.dashboard.decodeLeadStatuses(metaPrefs.getString(KEY_LEAD_STATUSES, null)).takeIf { it.isNotEmpty() }
+                ?: com.example.dashboard.BUILT_IN_LEAD_STATUSES).also { leadStatusCache = it }
 
     /** Reads `CRM Lead Status` once per sync; any failure keeps the list already held. */
     private suspend fun refreshLeadStatuses(service: FrappeApiService) {
@@ -267,6 +267,7 @@ class CrmRepository(
                 }.filter { it.name.isNotBlank() }
                 leadDao.clearAll()
                 leadDao.upsertAll(leads)
+                flushPendingLeadStatuses(service)
             }
 
             _syncStage.value = "Syncing Deals & Contacts…"
@@ -321,9 +322,12 @@ class CrmRepository(
             }
 
             // 4. Tasks (CRM Task with ToDo fallback)
+            // Only the signed-in agent's own tasks: the Follow-ups card must not show or ring a colleague's list.
+            val me = session.loggedInUser.trim()
             val taskRows = listAllPaged(
                 service, "CRM Task", orderBy = "due_date asc",
-                fallbackDoctype = "ToDo", fallbackOrderBy = "date asc"
+                fallbackDoctype = "ToDo", fallbackOrderBy = "date asc",
+                filters = if (me.isBlank()) null else "[[\"assigned_to\",\"=\",\"${esc(me)}\"]]"
             )
             if (taskRows != null) {
                 val tasks = taskRows.map { row ->
@@ -355,7 +359,6 @@ class CrmRepository(
             // 5. Recent CRM Call Logs
             // Only the signed-in rep's own calls. The CRM lets every Sales User read every call log, so an
             // unfiltered list would show (and count) colleagues' calls as this rep's.
-            val me = session.loggedInUser.trim()
             val since = SimpleDateFormat("yyyy-MM-dd", Locale.US)
                 .format(Date(System.currentTimeMillis() - CALL_HISTORY_DAYS * 86_400_000L))
             val asCaller = if (me.isBlank()) null else
@@ -403,7 +406,7 @@ class CrmRepository(
                         referenceDocname = row.str("reference_docname").ifBlank { null } ?: match?.docname,
                         matchedName = match?.displayName,
                         matchedCompany = match?.company,
-                        disposition = parsedNote?.outcome?.takeIf { it != com.example.dashboard.Outcome.NONE }?.label,
+                        disposition = parsedNote?.label?.ifBlank { null },
                         note = parsedNote?.text?.ifBlank { null },
                         syncStatus = SyncStatus.SYNCED.name
                     )
@@ -993,7 +996,36 @@ class CrmRepository(
             val resp = service.updateResource("CRM Lead", docname, mapOf("status" to status))
             if (resp.isSuccessful) RepoResult.Success(Unit)
             else RepoResult.Error("Lead status saved locally; CRM said ${extractFrappeError(resp.code(), resp.errorBody()?.string())}")
-        }.getOrElse { RepoResult.Error("Lead status saved locally; will not reach CRM offline.") }
+        }.getOrElse {
+            // No signal: keep the status and send it on the next sync, which would otherwise bring the old one back.
+            savePendingStatus(docname, status)
+            RepoResult.Error("Lead status saved here; it will be sent to the CRM when you are back online.")
+        }
+    }
+
+    private fun savePendingStatus(docname: String, status: String) {
+        val pending = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null)).toMutableMap()
+        pending[docname] = status
+        metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(pending)).apply()
+    }
+
+    /**
+     * After the leads were re-read from the CRM: try to send any status that could not go earlier, and keep the
+     * agent's choice on screen for those still waiting. A status the CRM refuses is dropped.
+     */
+    private suspend fun flushPendingLeadStatuses(service: FrappeApiService) {
+        val pending = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_STATUSES, null))
+        if (pending.isEmpty()) return
+        val stillWaiting = mutableMapOf<String, String>()
+        for ((docname, status) in pending) {
+            val sent = runCatching { service.updateResource("CRM Lead", docname, mapOf("status" to status)).isSuccessful }
+            when {
+                sent.getOrNull() == true -> Unit
+                sent.isSuccess -> Unit // the CRM refused it: do not retry forever
+                else -> { stillWaiting[docname] = status; leadDao.updateStatus(docname, status) }
+            }
+        }
+        metaPrefs.edit().putString(KEY_PENDING_STATUSES, com.example.dashboard.encodePendingStatuses(stillWaiting)).apply()
     }
 
     /** Creates a CRM Lead for an unknown caller and links the call to it. */
@@ -1329,7 +1361,8 @@ class CrmRepository(
                             missed = direction == CallDirection.MISSED,
                             durationSeconds = item.durationSeconds,
                             status = callLogStatus(direction, item.durationSeconds),
-                            outcome = outcomeOf(item.disposition, item.note)
+                            outcome = outcomeOf(item.disposition, item.note),
+                            contactKey = com.example.dashboard.contactKeyOf(item.phoneNumber, item.referenceDocname)
                         )
                     }
                     val partial = callResults.any { it?.truncated == true } ||
@@ -1429,6 +1462,7 @@ class CrmRepository(
         private fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
 
         private const val KEY_LEAD_STATUSES = "lead_statuses"
+        private const val KEY_PENDING_STATUSES = "pending_lead_statuses"
 
         internal fun formatVisitTime(ms: Long, zone: java.util.TimeZone): String =
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = zone }.format(Date(ms))
