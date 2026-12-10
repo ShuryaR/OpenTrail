@@ -402,6 +402,14 @@ fun HomeScreen(
                                         onOpenTasks = { viewModel.selectTab(HomeTab.TASKS) },
                                         modifier = Modifier.padding(bottom = 8.dp)
                                     )
+                                    val queue = remember(state.allLeads, state.allCalls, dueToday, dayKey) {
+                                        com.example.queue.nextToCall(state.allLeads, state.allCalls, dueToday.calls, System.currentTimeMillis(), limit = 3)
+                                    }
+                                    com.example.ui.components.NextToCallCard(
+                                        items = queue,
+                                        onCall = { phone -> viewModel.placeCall(context, phone) },
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
                                     Box(modifier = Modifier.weight(1f)) {
                                         RecentsTabContent(
                                             calls = state.recentCalls,

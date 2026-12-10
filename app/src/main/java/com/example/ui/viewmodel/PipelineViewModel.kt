@@ -64,6 +64,9 @@ data class PipelineUiState(
     val callsTodayCount: Int = 0,
     /** Every task, unaffected by the search box (the Follow-ups card must not change while typing). */
     val allTasks: List<TaskEntity> = emptyList(),
+    /** Unfiltered leads and calls, for the Next-to-call queue (the filtered lists change with search and chips). */
+    val allLeads: List<LeadEntity> = emptyList(),
+    val allCalls: List<CallLogEntity> = emptyList(),
     /** Of today's counted conversations: first calls to a contact, and calls to one already called before. */
     val newCallsToday: Int = 0,
     val followUpCallsToday: Int = 0,
@@ -220,6 +223,8 @@ class PipelineViewModel(
             pendingSyncCount = pendingCount,
             callsTodayCount = callsTodayCount,
             allTasks = data.tasks,
+            allLeads = data.leads,
+            allCalls = data.calls,
             newCallsToday = kinds.newCalls,
             followUpCallsToday = kinds.followUps,
             unloggedCallsCount = unloggedCount,
