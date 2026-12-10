@@ -62,6 +62,11 @@ data class PipelineUiState(
     val contacts: List<ContactEntity> = emptyList(),
     val pendingSyncCount: Int = 0,
     val callsTodayCount: Int = 0,
+    /** Every task, unaffected by the search box (the Follow-ups card must not change while typing). */
+    val allTasks: List<TaskEntity> = emptyList(),
+    /** Of today's counted conversations: first calls to a contact, and calls to one already called before. */
+    val newCallsToday: Int = 0,
+    val followUpCallsToday: Int = 0,
     val unloggedCallsCount: Int = 0,
     val settings: AppSettings = AppSettings(),
     val isRefreshing: Boolean = false,
@@ -152,6 +157,11 @@ class PipelineViewModel(
         // The goal counts conversations (answered, talked), not every logged call.
         val callsTodayCount = data.calls.count { it.timestampMs >= startOfDayMs && it.isConversation() }
         val unloggedCount = data.calls.count { it.isUnlogged() }
+        val kinds = com.example.dashboard.classifyCalls(
+            history = data.calls.map { com.example.dashboard.KindedCall(it.id.toString(), it.timestampMs, com.example.dashboard.contactKeyOf(it.phoneNumber, it.referenceDocname)) },
+            counted = data.calls.filter { it.timestampMs >= startOfDayMs && it.isConversation() }
+                .map { com.example.dashboard.KindedCall(it.id.toString(), it.timestampMs, com.example.dashboard.contactKeyOf(it.phoneNumber, it.referenceDocname)) }
+        )
 
         val filteredCalls = if (q.isBlank()) data.calls else data.calls.filter {
             it.matchedName?.lowercase()?.contains(q) == true ||
@@ -209,6 +219,9 @@ class PipelineViewModel(
             contacts = filteredContacts,
             pendingSyncCount = pendingCount,
             callsTodayCount = callsTodayCount,
+            allTasks = data.tasks,
+            newCallsToday = kinds.newCalls,
+            followUpCallsToday = kinds.followUps,
             unloggedCallsCount = unloggedCount,
             settings = settings,
             isRefreshing = filters.refreshing,
@@ -418,6 +431,9 @@ class PipelineViewModel(
         _wrapUpContext.value = WrapUpContext()
     }
 
+    /** The CRM's lead statuses for the wrap-up chips (no network). */
+    fun leadStatusOptions() = repository.leadStatusOptions()
+
     fun submitWrapUp(
         callLogId: Long,
         disposition: String?,
@@ -426,7 +442,11 @@ class PipelineViewModel(
         completeTaskNames: Set<String> = emptySet(),
         newLeadStatus: String? = null
     ) {
+        // A second tap while the first save is still talking to the CRM would save the wrap-up twice.
+        if (wrapUpSaving) return
+        wrapUpSaving = true
         viewModelScope.launch {
+          try {
             repository.updatePostCallWrapUp(callLogId, disposition, note, nextFollowUpDate)
 
             val ctx = _wrapUpContext.value
@@ -446,8 +466,13 @@ class PipelineViewModel(
                 _wrapUpContext.value = WrapUpContext()
                 showPeakEndConfirmation("Wrap-up saved & queued for Frappe CRM")
             }
+          } finally {
+            wrapUpSaving = false
+          }
         }
     }
+
+    private var wrapUpSaving = false
 
     fun createLeadForWrapUp(fullName: String) {
         val call = _wrapUpCallLog.value ?: return

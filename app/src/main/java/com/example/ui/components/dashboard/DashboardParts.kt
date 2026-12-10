@@ -125,6 +125,8 @@ fun FunnelCard(stats: AgentStats, modifier: Modifier = Modifier) {
     val p = stats.previous
     val rows = listOf(
         FunnelRow("Outgoing calls", c.callsMade, p.callsMade),
+        FunnelRow("  New contacts called", c.newCalls, p.newCalls),
+        FunnelRow("  Follow-up calls", c.followUps, p.followUps),
         FunnelRow("Outgoing picked up", c.pickedUp, p.pickedUp),
         FunnelRow("Conversations (in + out)", c.conversations, p.conversations),
         FunnelRow("Interested", c.outcomes[Outcome.INTERESTED] ?: 0, p.outcomes[Outcome.INTERESTED] ?: 0),

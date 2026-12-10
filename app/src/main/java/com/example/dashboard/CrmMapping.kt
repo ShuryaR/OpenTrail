@@ -40,7 +40,8 @@ fun dashCallFromRow(row: Map<String, Any?>, timestampMs: Long, noteTitles: Map<S
         missed = incoming && status.equals("No Answer", ignoreCase = true),
         durationSeconds = row.integer("duration"),
         status = status,
-        outcome = outcomeOf(noteTitles[row.str("note")], null)
+        outcome = outcomeOf(noteTitles[row.str("note")], null),
+        contactKey = contactKeyOf(if (incoming) row.str("from") else row.str("to"), row.str("reference_docname"))
     )
 }
 

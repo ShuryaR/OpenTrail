@@ -338,7 +338,9 @@ fun HomeScreen(
                             onLogUnlogged = { viewModel.startBacklog() },
                             onOpenSyncQueue = onOpenSettingsSync,
                             onOpenDashboard = onOpenDashboard,
-                            compact = true
+                            compact = true,
+                            newCallsToday = state.newCallsToday,
+                            followUpCallsToday = state.followUpCallsToday
                         )
 
                         com.example.ui.components.CompactSearchField(
@@ -369,18 +371,36 @@ fun HomeScreen(
                                 )
                             } else {
                             when (state.selectedTab) {
-                                HomeTab.RECENTS -> RecentsTabContent(
-                                    calls = state.recentCalls,
-                                    playbackState = state.playbackState,
-                                    onCall = { phone -> viewModel.placeCall(context, phone) },
-                                    onOpenRecord = onOpenRecord,
-                                    onAddNote = { callId -> viewModel.openWrapUpForCall(callId) },
-                                    onRetrySync = { callId -> viewModel.retryCallLog(callId) },
-                                    onToggleAudio = { callLog -> viewModel.toggleAudioPlayback(callLog) },
-                                    onSeekAudio = { pos -> viewModel.seekAudio(pos) },
-                                    onCycleSpeed = { viewModel.cycleAudioSpeed() },
-                                    onOpenDialer = { showDialerSheet = true }
-                                )
+                                HomeTab.RECENTS -> Column(modifier = Modifier.fillMaxSize()) {
+                                    // The day key makes the card roll over at midnight even if nothing else changed.
+                                    val dayKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                                    val dueToday = remember(state.allTasks, state.leads, state.deals, state.contacts, dayKey) {
+                                        com.example.tasks.dueToday(
+                                            enrichTasks(state.allTasks, state.leads, state.deals, state.contacts),
+                                            System.currentTimeMillis(), java.util.TimeZone.getDefault()
+                                        )
+                                    }
+                                    com.example.ui.components.FollowUpsTodayCard(
+                                        due = dueToday,
+                                        onCall = { phone -> viewModel.placeCall(context, phone) },
+                                        onOpenTasks = { viewModel.selectTab(HomeTab.TASKS) },
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        RecentsTabContent(
+                                            calls = state.recentCalls,
+                                            playbackState = state.playbackState,
+                                            onCall = { phone -> viewModel.placeCall(context, phone) },
+                                            onOpenRecord = onOpenRecord,
+                                            onAddNote = { callId -> viewModel.openWrapUpForCall(callId) },
+                                            onRetrySync = { callId -> viewModel.retryCallLog(callId) },
+                                            onToggleAudio = { callLog -> viewModel.toggleAudioPlayback(callLog) },
+                                            onSeekAudio = { pos -> viewModel.seekAudio(pos) },
+                                            onCycleSpeed = { viewModel.cycleAudioSpeed() },
+                                            onOpenDialer = { showDialerSheet = true }
+                                        )
+                                    }
+                                }
 
                                 HomeTab.TASKS -> TasksTabContent(
                                     tasks = remember(state.tasks, state.leads, state.deals, state.contacts) {
@@ -454,6 +474,7 @@ fun HomeScreen(
         PostCallNoteSheet(
             callLog = callLog,
             wrapUpContext = wrapUpContext,
+            statusOptions = viewModel.leadStatusOptions(),
             onSave = { disp, note, followUp, doneTasks, leadStatus ->
                 viewModel.submitWrapUp(callLog.id, disp, note, followUp, doneTasks, leadStatus)
             },
