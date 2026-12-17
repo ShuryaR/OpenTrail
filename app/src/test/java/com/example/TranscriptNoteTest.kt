@@ -7,6 +7,7 @@ import com.example.transcribe.CallTranscriptEntity
 import com.example.transcribe.CrmRecordRef
 import com.example.transcribe.TranscriptLine
 import com.example.transcribe.TranscriptionStatus
+import com.example.transcribe.countFromAnswer
 import com.example.transcribe.decodeLines
 import com.example.transcribe.encodeLines
 import com.example.transcribe.noteAsText
@@ -35,6 +36,19 @@ class TranscriptNoteTest {
         assertTrue(note.contentHtml.contains("may contain errors"))
         assertTrue(note.contentHtml.contains("Outgoing call, 02:21"))
         assertTrue(note.contentHtml.contains("<p><strong>Speaker A</strong> (00:00): Price &lt;5 &amp; ok?</p>"))
+    }
+
+    @Test fun timesCountFromTheAnswerNotFromDialling() {
+        val rang = listOf(TranscriptLine(2, 0, "ringtone"), TranscriptLine(24, 0, "hello"), TranscriptLine(40, 1, "sollu"))
+        assertEquals(listOf(0, 0, 16), countFromAnswer(rang, audioSeconds = 52f, talkSeconds = 28).map { it.startSeconds })
+        // The phone's own recorder starts at the answer, and can end a moment early.
+        assertEquals(rang, countFromAnswer(rang, audioSeconds = 59.5f, talkSeconds = 60))
+    }
+
+    @Test fun aTimeSharedByLinesIsShownOnce() {
+        val same = listOf(TranscriptLine(5, 0, "hello"), TranscriptLine(5, 1, "sollu"))
+        val html = transcriptNote(transcript.copy(lines = encodeLines(same))).contentHtml
+        assertTrue(html.endsWith("<p><strong>Speaker A</strong> (00:05): hello</p><p><strong>Speaker B</strong>: sollu</p>"))
     }
 
     @Test fun transcriptIsNeverReadAsACallOutcome() {

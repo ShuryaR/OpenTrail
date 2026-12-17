@@ -15,15 +15,28 @@ private const val WARNING = "Auto transcript, may contain errors. Speakers A and
 fun transcriptNote(transcript: CallTranscriptEntity, zone: TimeZone = TimeZone.getDefault()): TranscriptNote {
     val at = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).apply { timeZone = zone }.format(Date(transcript.callTimestampMs))
     val direction = runCatching { CallDirection.valueOf(transcript.direction).label }.getOrDefault("Call")
+    var shownSeconds = -1
     val body = decodeLines(transcript.lines).joinToString("") { line ->
         val name = if (line.speaker == 0) "A" else "B"
-        "<p><strong>Speaker $name</strong> (${PhoneNormalizer.formatDuration(line.startSeconds)}): ${escapeHtml(line.text)}</p>"
+        // Lines from one chunk share its start time; showing it once does not pretend to know more.
+        val time = if (line.startSeconds == shownSeconds) "" else " (${PhoneNormalizer.formatDuration(line.startSeconds)})"
+        shownSeconds = line.startSeconds
+        "<p><strong>Speaker $name</strong>$time: ${escapeHtml(line.text)}</p>"
     }
     return TranscriptNote(
         title = "Call transcript, $at",
         contentHtml = "<p><em>$WARNING</em></p>" +
             "<p>$direction call, ${PhoneNormalizer.formatDuration(transcript.durationSeconds)}</p>" + body
     )
+}
+
+/**
+ * The app's recorder starts at dialling, but a call's length counts from the answer. Moves the line times to
+ * match, so a 28 s call does not show words at 00:40.
+ */
+fun countFromAnswer(lines: List<TranscriptLine>, audioSeconds: Float, talkSeconds: Int): List<TranscriptLine> {
+    val ringing = (audioSeconds - talkSeconds).toInt().coerceAtLeast(0)
+    return lines.map { it.copy(startSeconds = (it.startSeconds - ringing).coerceAtLeast(0)) }
 }
 
 /** Lines as stored on the phone: `start<TAB>speaker<TAB>text`, one per line. */

@@ -55,7 +55,7 @@ class TranscriptQueueTest {
         assertTrue(queue.add(call))
         File(call.localAudioPath!!).delete()
         var heard = ""
-        queue.transcribeWaiting { file, _, _ -> heard = file.readText(); words }
+        queue.transcribeWaiting { file, _, _, _ -> heard = file.readText(); words }
         assertEquals("audio", heard)
         assertEquals(TranscriptStatus.READY.name, dao.all().single().status)
         assertEquals(0, audioDir.listFiles()!!.size)
@@ -69,14 +69,14 @@ class TranscriptQueueTest {
 
     @Test fun silentCallLeavesNothingBehind() = runBlocking<Unit> {
         queue.add(call())
-        queue.transcribeWaiting { _, _, _ -> emptyList() }
+        queue.transcribeWaiting { _, _, _, _ -> emptyList() }
         assertTrue(dao.all().isEmpty())
     }
 
     @Test fun aBadRecordingIsGivenUpOnAndTheNextOneStillRuns() = runBlocking<Unit> {
         queue.add(call(1)); queue.add(call(2).copy(timestampMs = nowMs + 1))
         var tries = 0
-        queue.transcribeWaiting { file, _, _ -> if (file.name.startsWith("call_1")) { tries++; error("damaged") } else words }
+        queue.transcribeWaiting { file, _, _, _ -> if (file.name.startsWith("call_1")) { tries++; error("damaged") } else words }
         assertEquals(TranscriptQueue.MAX_ATTEMPTS, tries)
         assertEquals(listOf("FAILED", "READY"), dao.all().sortedBy { it.callLogId }.map { it.status })
         assertEquals("damaged", dao.all().first { it.callLogId == 1L }.error)
@@ -86,14 +86,14 @@ class TranscriptQueueTest {
     @Test fun stoppedWorkKeepsItsPlace() = runBlocking<Unit> {
         queue.add(call())
         runCatching {
-            queue.transcribeWaiting { _, _, save -> save(TranscriptProgress(42f, 1, words)); throw CancellationException("stopped") }
+            queue.transcribeWaiting { _, _, _, save -> save(TranscriptProgress(42f, 1, words)); throw CancellationException("stopped") }
         }
         var from = TranscriptProgress()
-        queue.transcribeWaiting { _, start, _ -> from = start; words }
+        queue.transcribeWaiting { _, _, start, _ -> from = start; words }
         assertEquals(TranscriptProgress(42f, 1, words), from)
     }
 
-    private suspend fun addReady() { queue.add(call()); queue.transcribeWaiting { _, _, _ -> words } }
+    private suspend fun addReady() { queue.add(call()); queue.transcribeWaiting { _, _, _, _ -> words } }
 
     @Test fun sentTranscriptIsForgotten() = runBlocking<Unit> {
         addReady()

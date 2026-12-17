@@ -9,6 +9,7 @@ import com.example.transcribe.CallTranscriber
 import com.example.transcribe.PcmFileAudio
 import com.example.transcribe.TranscriptLine
 import com.example.transcribe.TranscriptProgress
+import com.example.transcribe.countFromAnswer
 import com.example.whisper.WhisperEngine
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -27,8 +28,8 @@ class TranscriptionWorker(appContext: Context, params: WorkerParameters) : Corou
         withContext(Dispatchers.Default) {
             WhisperEngine.open(applicationContext, transcription.model.file).use { engine ->
                 val transcriber = CallTranscriber(engine)
-                transcription.queue.transcribeWaiting { recording, from, onProgress ->
-                    transcribe(transcriber, recording, from) {
+                transcription.queue.transcribeWaiting { recording, call, from, onProgress ->
+                    transcribe(transcriber, recording, call.durationSeconds, from) {
                         ensureActive()
                         onProgress(it)
                     }
@@ -42,13 +43,16 @@ class TranscriptionWorker(appContext: Context, params: WorkerParameters) : Corou
     private suspend fun transcribe(
         transcriber: CallTranscriber,
         recording: File,
+        talkSeconds: Int,
         from: TranscriptProgress,
         onProgress: suspend (TranscriptProgress) -> Unit
     ): List<TranscriptLine> {
         val pcm = File(applicationContext.cacheDir, "transcribe.pcm")
         try {
             AudioDecoder.decode(recording, pcm)
-            return PcmFileAudio(pcm).use { transcriber.transcribe(it, from, onProgress) }
+            return PcmFileAudio(pcm).use { audio ->
+                countFromAnswer(transcriber.transcribe(audio, from, onProgress), audio.seconds, talkSeconds)
+            }
         } finally {
             pcm.delete()
         }

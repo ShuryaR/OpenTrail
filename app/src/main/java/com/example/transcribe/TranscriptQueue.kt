@@ -50,7 +50,7 @@ class TranscriptQueue(
      * crashes the app or the model is given up on instead of crashing it for ever.
      */
     suspend fun transcribeWaiting(
-        transcribe: suspend (File, TranscriptProgress, suspend (TranscriptProgress) -> Unit) -> List<TranscriptLine>
+        transcribe: suspend (File, CallTranscriptEntity, TranscriptProgress, suspend (TranscriptProgress) -> Unit) -> List<TranscriptLine>
     ) {
         while (true) {
             val job = dao.nextWaiting() ?: return
@@ -65,7 +65,7 @@ class TranscriptQueue(
             }
             dao.addAttempt(job.callLogId)
             try {
-                val done = transcribe(recording, job.progress()) {
+                val done = transcribe(recording, job, job.progress()) {
                     dao.saveProgress(job.callLogId, it.resumeAtSeconds, it.speaker, encodeLines(it.lines))
                 }
                 // Nobody spoke: there is nothing worth a note.
