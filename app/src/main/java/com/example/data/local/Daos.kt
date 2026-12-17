@@ -4,7 +4,6 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -144,8 +143,37 @@ interface CallLogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(logs: List<CallLogEntity>)
 
-    @Update
-    suspend fun update(log: CallLogEntity)
+    // The upload runs for seconds while the rep fills in the wrap-up, so each side writes only its own
+    // columns. Saving a whole row read earlier would wipe what the other side wrote meanwhile.
+
+    @Query("UPDATE call_logs SET syncStatus = 'SYNCING', syncError = NULL WHERE id = :id")
+    suspend fun markUploading(id: Long)
+
+    @Query("UPDATE call_logs SET syncStatus = 'FAILED', syncError = :error, retryCount = retryCount + 1 WHERE id = :id")
+    suspend fun markUploadFailed(id: Long, error: String)
+
+    /** A wrap-up or lead link saved during the upload set the row to PENDING; it stays so, and is sent next. */
+    @Query(
+        "UPDATE call_logs SET frappeDocName = :docName, remoteAudioUrl = :audioUrl, localAudioPath = NULL, syncError = NULL, " +
+            "syncStatus = CASE WHEN syncStatus = 'SYNCING' THEN 'SYNCED' ELSE syncStatus END WHERE id = :id"
+    )
+    suspend fun markUploaded(id: Long, docName: String, audioUrl: String?)
+
+    @Query(
+        "UPDATE call_logs SET disposition = :disposition, note = :note, nextFollowUpDate = :nextFollowUpDate, " +
+            "syncStatus = 'PENDING' WHERE id = :id"
+    )
+    suspend fun saveWrapUp(id: Long, disposition: String?, note: String?, nextFollowUpDate: String?)
+
+    /** An upload under way read the call before it had this lead, so the call goes round once more. */
+    @Query(
+        "UPDATE call_logs SET referenceDoctype = :doctype, referenceDocname = :docname, matchedName = :matchedName, " +
+            "syncStatus = CASE WHEN syncStatus = 'SYNCING' THEN 'PENDING' ELSE syncStatus END WHERE id = :id"
+    )
+    suspend fun linkToRecord(id: Long, doctype: String, docname: String, matchedName: String)
+
+    @Query("UPDATE call_logs SET syncStatus = 'PENDING', syncError = NULL WHERE id = :id")
+    suspend fun requeue(id: Long)
 
     @Query("DELETE FROM call_logs WHERE id = :id")
     suspend fun deleteById(id: Long)

@@ -8,6 +8,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.SecureCredentialStore
 import com.example.data.repository.CrmRepository
 import com.example.service.AudioPlaybackManager
+import com.example.transcribe.CallTranscription
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,9 @@ class OneBookApplication : Application() {
         private set
 
     lateinit var credentialStore: SecureCredentialStore
+        private set
+
+    lateinit var transcription: CallTranscription
         private set
 
     lateinit var repository: CrmRepository
@@ -33,7 +37,8 @@ class OneBookApplication : Application() {
         super.onCreate()
         database = AppDatabase.getInstance(this)
         credentialStore = SecureCredentialStore(this)
-        repository = CrmRepository(this, database, credentialStore)
+        transcription = CallTranscription(this, credentialStore)
+        repository = CrmRepository(this, database, credentialStore, transcription)
         audioPlaybackManager = AudioPlaybackManager(this, credentialStore)
         createNotificationChannels()
         // Background upload must never stop the app from starting.

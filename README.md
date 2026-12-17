@@ -43,6 +43,8 @@ Teams searching for an **open-source alternative to Salestrail** usually hit the
 - **OEM Recording Folder Watcher:** Optional fallback scanner for Samsung One UI (`/Recordings/Call`), Xiaomi HyperOS (`/MIUI/sound_recorder/call_rec`), and OnePlus/Oppo native dialer recording folders.
 - **System CallLog Pairing:** `CallStateReceiver` tracks `RINGING → OFFHOOK → IDLE` transitions and queries Android's `CallLog.Calls` provider for accurate call direction (`Outgoing`, `Incoming`, `Missed`), duration, timestamp, and SIM subscription slot.
 
+- **Call Transcripts (optional):** Turn on **Settings → Call transcription** and each recorded call is turned into text on the phone (Tamil-English speech, written in English letters) and added as a separate note on the lead or deal. See **[Call Transcription](docs/call-transcription.md)**.
+
 ### 3. Incoming CRM Caller ID & Post-Call Wrap-Up
 - **Incoming Caller ID Banner:** `CallerIdOverlayService` matches incoming cellular numbers against the local Room CRM cache using `PhoneNormalizer` (stripping spaces, dashes, leading zeros, and country codes like `+91` / `+1`) and shows a compact floating banner (with high-priority notification fallback) displaying the caller's name, company, Deal stage, and last note.
 - **Post-Call Quick Note Drawer:** Immediately after hang-up, a swipe-dismissible bottom sheet lets reps tap a disposition (*Connected*, *Busy*, *Callback Later*, *Not Interested*), save a call note, and schedule a follow-up `CRM Task` via a Material 3 date picker.
@@ -59,6 +61,7 @@ Teams searching for an **open-source alternative to Salestrail** usually hit the
 - **[Salestrail Alternative & Migration Guide](docs/salestrail-alternative.md)** — Feature comparison, cost breakdown, and team rollout checklist.
 - **[Android Client Architecture](docs/architecture.md)** — Kotlin/Compose modules, Room schema, `CallStateReceiver`, `AccessibilityService`, and `WorkManager` sync pipeline.
 - **[Frappe CRM Setup & API Mapping](docs/frappe-crm-setup.md)** — API Key/Secret generation, DocType field mappings (`CRM Lead`, `CRM Deal`, `Contact`, `CRM Task`, `CRM Call Log`, `CRM Note`), and private file uploads.
+- **[Call Transcription](docs/call-transcription.md)** — How calls become CRM notes, what it needs, its limits, and how to change the model.
 - **[Releasing a New Version](docs/releasing.md)** — One-time signing setup and how to publish a signed APK on GitHub Releases (the only distribution channel).
 - **[Device Setup & OEM Tuning Guide](docs/device-setup-oem-guide.md)** — Android 13–16+ Restricted Settings unlock, Battery Optimization exemption, VoWiFi audio warning, and Samsung/Xiaomi/OnePlus tuning.
 

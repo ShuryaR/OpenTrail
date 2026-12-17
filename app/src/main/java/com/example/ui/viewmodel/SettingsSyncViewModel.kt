@@ -11,6 +11,8 @@ import com.example.data.local.CallLogEntity
 import com.example.data.local.ExcludedNumberEntity
 import com.example.data.local.PrivacyFilterMode
 import com.example.data.repository.CrmRepository
+import com.example.transcribe.CallTranscription
+import com.example.transcribe.TranscriptionStatus
 import com.example.util.SimManager
 import com.example.util.SimSlotInfo
 import com.example.util.WorkSimPreference
@@ -33,8 +35,12 @@ data class SettingsSyncUiState(
 
 class SettingsSyncViewModel(
     private val context: Context,
-    private val repository: CrmRepository
+    private val repository: CrmRepository,
+    private val transcription: CallTranscription
 ) : ViewModel() {
+
+    val transcriptionStatus: StateFlow<TranscriptionStatus> =
+        transcription.status.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TranscriptionStatus(supported = true))
 
     private val _isSyncingNow = MutableStateFlow(false)
     private val _message = MutableStateFlow<String?>(null)
@@ -72,7 +78,8 @@ class SettingsSyncViewModel(
     fun syncNow() {
         viewModelScope.launch {
             _isSyncingNow.value = true
-            val ok = repository.syncPendingQueueOnce()
+            val callsSent = repository.syncPendingQueueOnce()
+            val ok = repository.postTranscripts() && callsSent
             repository.refreshAllPipeline()
             _isSyncingNow.value = false
             _message.value = if (ok) {
@@ -101,6 +108,12 @@ class SettingsSyncViewModel(
     fun setOemWatcherEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.credentialStore.setOemWatcherEnabled(enabled) }
     }
+
+    fun setTranscribeCalls(enabled: Boolean) {
+        viewModelScope.launch { transcription.setOn(enabled) }
+    }
+
+    fun downloadSpeechModelNow() = transcription.downloadModel(allowMobileData = true)
 
     fun setPrivacyFilterMode(mode: PrivacyFilterMode) {
         viewModelScope.launch { repository.credentialStore.setPrivacyFilterMode(mode) }
@@ -136,11 +149,12 @@ class SettingsSyncViewModel(
 
     class Factory(
         private val context: Context,
-        private val repository: CrmRepository
+        private val repository: CrmRepository,
+        private val transcription: CallTranscription
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SettingsSyncViewModel(context, repository) as T
+            return SettingsSyncViewModel(context, repository, transcription) as T
         }
     }
 }

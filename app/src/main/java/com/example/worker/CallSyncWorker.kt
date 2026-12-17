@@ -12,7 +12,8 @@ class CallSyncWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? OneBookApplication ?: return Result.failure()
-        val ok = app.repository.syncPendingQueueOnce()
-        return if (ok) Result.success() else Result.retry()
+        val callsSent = app.repository.syncPendingQueueOnce()
+        val transcriptsSent = app.repository.postTranscripts()
+        return if (callsSent && transcriptsSent) Result.success() else Result.retry()
     }
 }

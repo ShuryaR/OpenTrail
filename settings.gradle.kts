@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "OneBook Dialer"
 
 include(":app")
+include(":whisper")

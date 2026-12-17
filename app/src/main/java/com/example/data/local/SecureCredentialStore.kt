@@ -105,7 +105,9 @@ data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val vowifiTipDismissed: Boolean = false,
     val lastSyncEpochMs: Long = 0L,
-    val dailyCallGoal: Int = DEFAULT_DAILY_GOAL
+    val dailyCallGoal: Int = DEFAULT_DAILY_GOAL,
+    /** Off until the rep turns it on: it downloads a large speech model. */
+    val transcribeCalls: Boolean = false
 )
 
 /**
@@ -136,6 +138,7 @@ class SecureCredentialStore(private val context: Context) {
         private val KEY_VOWIFI_DISMISSED = booleanPreferencesKey("vowifi_dismissed")
         private val KEY_LAST_SYNC_MS = longPreferencesKey("last_sync_ms")
         private val KEY_DAILY_CALL_GOAL = intPreferencesKey("daily_call_goal")
+        private val KEY_TRANSCRIBE_CALLS = booleanPreferencesKey("transcribe_calls")
     }
 
     val authSessionFlow: Flow<AuthSession> = context.oneBookDataStore.data.map { prefs ->
@@ -161,7 +164,8 @@ class SecureCredentialStore(private val context: Context) {
             onboardingCompleted = prefs[KEY_ONBOARDING_DONE] ?: false,
             vowifiTipDismissed = prefs[KEY_VOWIFI_DISMISSED] ?: false,
             lastSyncEpochMs = prefs[KEY_LAST_SYNC_MS] ?: 0L,
-            dailyCallGoal = (prefs[KEY_DAILY_CALL_GOAL] ?: DEFAULT_DAILY_GOAL).coerceIn(5, 200)
+            dailyCallGoal = (prefs[KEY_DAILY_CALL_GOAL] ?: DEFAULT_DAILY_GOAL).coerceIn(5, 200),
+            transcribeCalls = prefs[KEY_TRANSCRIBE_CALLS] ?: false
         )
     }
 
@@ -248,6 +252,10 @@ class SecureCredentialStore(private val context: Context) {
 
     suspend fun setLastSyncEpochMs(epochMs: Long) {
         context.oneBookDataStore.edit { it[KEY_LAST_SYNC_MS] = epochMs }
+    }
+
+    suspend fun setTranscribeCalls(enabled: Boolean) {
+        context.oneBookDataStore.edit { it[KEY_TRANSCRIBE_CALLS] = enabled }
     }
 
     suspend fun setDailyCallGoal(goal: Int) {
