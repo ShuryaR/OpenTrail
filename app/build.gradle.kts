@@ -12,6 +12,8 @@ plugins {
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+  // Lets the build strip debug symbols from the native libraries.
+  ndkVersion = "25.2.9519653"
 
   defaultConfig {
     applicationId = "com.aistudio.onebookdialer.k9m4px"
@@ -86,6 +88,7 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  implementation(project(":whisper"))
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)

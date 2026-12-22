@@ -36,6 +36,10 @@ import com.example.data.remote.dbl
 import com.example.data.remote.extractFrappeError
 import com.example.data.remote.integer
 import com.example.data.remote.str
+import com.example.transcribe.CallTranscriptEntity
+import com.example.transcribe.CallTranscription
+import com.example.transcribe.CrmRecordRef
+import com.example.transcribe.TranscriptNote
 import com.example.util.PhoneNormalizer
 import com.example.worker.CallSyncWorker
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +86,8 @@ sealed class RepoResult<out T> {
 class CrmRepository(
     private val context: Context,
     private val database: AppDatabase,
-    val credentialStore: SecureCredentialStore
+    val credentialStore: SecureCredentialStore,
+    private val transcription: CallTranscription
 ) {
     private val leadDao = database.leadDao()
     private val dealDao = database.dealDao()
@@ -381,38 +386,8 @@ class CrmRepository(
             }
 
             // 4. Tasks (CRM Task with ToDo fallback)
-            // Only the signed-in agent's own tasks: the Follow-ups card must not show or ring a colleague's list.
             val me = session.loggedInUser.trim()
-            val taskRows = listAllPaged(
-                service, "CRM Task", orderBy = "due_date asc",
-                fallbackDoctype = "ToDo", fallbackOrderBy = "date asc",
-                filters = if (me.isBlank()) null else "[[\"assigned_to\",\"=\",\"${esc(me)}\"]]"
-            )
-            if (taskRows != null) {
-                val tasks = taskRows.map { row ->
-                    val status = row.str("status").ifBlank { "Todo" }
-                    val completed = status.equals("Done", true) || status.equals("Closed", true)
-                    val refType = row.str("reference_doctype", "reference_type")
-                    val refName = row.str("reference_docname", "reference_name")
-                    val rawPhone = row.str("phone", "mobile_no")
-                    TaskEntity(
-                        name = row.str("name"),
-                        title = row.str("title", "description", "name"),
-                        description = row.str("description"),
-                        status = status,
-                        priority = row.str("priority").ifBlank { "Medium" },
-                        dueDate = row.str("due_date", "date"),
-                        referenceDoctype = refType,
-                        referenceDocname = refName,
-                        contactName = row.str("assigned_to", "reference_name"),
-                        phone = rawPhone,
-                        normalizedPhone = PhoneNormalizer.normalize(rawPhone),
-                        isCompleted = completed
-                    )
-                }.filter { it.name.isNotBlank() }
-                taskDao.clearAll()
-                taskDao.upsertAll(tasks)
-            }
+            syncTasks(service, me)
 
             _syncStage.value = "Syncing Tasks & Call Logs…"
             // 5. Recent CRM Call Logs
@@ -483,6 +458,44 @@ class CrmRepository(
             _syncStage.value = null
             RepoResult.Error(e.localizedMessage ?: "Failed to sync Frappe CRM records.")
         }
+    }
+
+    /** Reads only the rep's tasks, so a follow-up added in the CRM rings without the app being opened. */
+    suspend fun refreshTasks(): Boolean = withContext(Dispatchers.IO) {
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext false
+        runCatching { syncTasks(FrappeClientFactory.createService(session), session.loggedInUser.trim()) }.isSuccess
+    }
+
+    private suspend fun syncTasks(service: FrappeApiService, me: String) {
+        val unsent = sendPendingTaskStatuses()
+        // Only the signed-in agent's own tasks: the Follow-ups card must not show or ring a colleague's list.
+        val rows = listAllPaged(
+            service, "CRM Task", orderBy = "due_date asc",
+            fallbackDoctype = "ToDo", fallbackOrderBy = "date asc",
+            filters = if (me.isBlank()) null else "[[\"assigned_to\",\"=\",\"${esc(me)}\"]]"
+        ) ?: return
+        // The rep's own Done wins over the CRM's older answer until it has been sent.
+        taskDao.replaceAll(rows.map { taskFromRow(it, unsent) }.filter { it.name.isNotBlank() })
+    }
+
+    private fun taskFromRow(row: Map<String, Any?>, unsent: Map<String, String>): TaskEntity {
+        val status = unsent[row.str("name")] ?: row.str("status").ifBlank { "Todo" }
+        val rawPhone = row.str("phone", "mobile_no")
+        return TaskEntity(
+            name = row.str("name"),
+            title = row.str("title", "description", "name"),
+            description = row.str("description"),
+            status = status,
+            priority = row.str("priority").ifBlank { "Medium" },
+            dueDate = row.str("due_date", "date"),
+            referenceDoctype = row.str("reference_doctype", "reference_type"),
+            referenceDocname = row.str("reference_docname", "reference_name"),
+            contactName = row.str("assigned_to", "reference_name"),
+            phone = rawPhone,
+            normalizedPhone = PhoneNormalizer.normalize(rawPhone),
+            isCompleted = status.equals("Done", true) || status.equals("Closed", true)
+        )
     }
 
     /**
@@ -628,6 +641,9 @@ class CrmRepository(
             simSlotIndex = simSlotIndex
         )
         val id = callLogDao.insert(entity)
+        // A problem with transcribing must never cost the rep the call log itself.
+        runCatching { transcription.onCallRecorded(entity.copy(id = id)) }
+            .onFailure { android.util.Log.w("CrmRepository", "call not queued for transcription: ${it.message}") }
         enqueueSyncWorker()
         return id
     }
@@ -644,14 +660,7 @@ class CrmRepository(
             if (!note.isNullOrBlank()) append(note.trim())
         }.trim().ifBlank { null }
 
-        callLogDao.update(
-            existing.copy(
-                disposition = disposition,
-                note = combinedNote,
-                nextFollowUpDate = nextFollowUpDate,
-                syncStatus = SyncStatus.PENDING.name
-            )
-        )
+        callLogDao.saveWrapUp(callLogId, disposition, combinedNote, nextFollowUpDate)
         if (!combinedNote.isNullOrBlank() &&
             !existing.referenceDoctype.isNullOrBlank() &&
             !existing.referenceDocname.isNullOrBlank()
@@ -668,6 +677,50 @@ class CrmRepository(
             )
         }
         enqueueSyncWorker()
+    }
+
+    /** Adds finished transcripts to their leads and deals as notes. False if any must be tried again. */
+    suspend fun postTranscripts(): Boolean = withContext(Dispatchers.IO) {
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext true
+        transcription.queue.postReady(::recordForTranscript) { record, note, mayExist ->
+            runCatching { postTranscriptNote(ensureCsrfService(session).second, record, note, mayExist) }
+                .getOrElse { it.localizedMessage ?: "Could not reach the CRM" }
+        }
+    }
+
+    /** The lead or deal a transcript goes on; null while the number belongs to neither. Contacts hold no notes. */
+    private suspend fun recordForTranscript(transcript: CallTranscriptEntity): CrmRecordRef? {
+        val doctype = transcript.referenceDoctype
+        val docname = transcript.referenceDocname
+        if (doctype in NOTE_PARENTS && !docname.isNullOrBlank()) return CrmRecordRef(doctype!!, docname)
+        return matchPhoneToCrm(transcript.phoneNumber)
+            ?.takeIf { it.doctype in NOTE_PARENTS }
+            ?.let { CrmRecordRef(it.doctype, it.docname) }
+    }
+
+    /** Null when the note is in the CRM, otherwise what went wrong. */
+    private suspend fun postTranscriptNote(
+        service: FrappeApiService,
+        record: CrmRecordRef,
+        note: TranscriptNote,
+        mayExist: Boolean
+    ): String? {
+        if (mayExist) {
+            val existing = listNoteDocs(service, "[\"name\"]", noteFilters(record, note.title))
+            if (!existing.isSuccessful) return extractFrappeError(existing.code(), existing.errorBody()?.string())
+            if (existing.body()?.data.orEmpty().isNotEmpty()) return null
+        }
+        val created = createNoteDoc(
+            service,
+            mapOf(
+                "title" to note.title,
+                "content" to note.contentHtml,
+                "reference_doctype" to record.doctype,
+                "reference_docname" to record.docname
+            )
+        )
+        return if (created.isSuccessful) null else extractFrappeError(created.code(), created.errorBody()?.string())
     }
 
     suspend fun addNoteToRecord(
@@ -729,22 +782,52 @@ class CrmRepository(
         val session = credentialStore.getAuthSession()
         if (!session.isAuthenticated) return@withContext RepoResult.Success(Unit)
 
-        val (_, service) = ensureCsrfService(session)
-        runCatching {
-            val crmResp = service.updateResource("CRM Task", task.name, mapOf("status" to nextStatus))
-            if (crmResp.isSuccessful) {
-                RepoResult.Success(Unit)
-            } else if (crmResp.code() == 404) {
-                val todoStatus = if (nextCompleted) "Closed" else "Open"
-                val todoResp = service.updateResource("ToDo", task.name, mapOf("status" to todoStatus))
-                if (todoResp.isSuccessful) RepoResult.Success(Unit)
-                else RepoResult.Error("Task update failed (${extractFrappeError(todoResp.code(), todoResp.errorBody()?.string())})")
-            } else {
-                RepoResult.Error("Task update failed (${extractFrappeError(crmResp.code(), crmResp.errorBody()?.string())})")
+        val resp = runCatching { sendTaskStatus(ensureCsrfService(session).second, task.name, nextStatus) }.getOrNull()
+        when {
+            resp == null -> {
+                editPendingTasks { it + (task.name to nextStatus) }
+                RepoResult.Error("Task saved here; it will be sent to the CRM when you are back online.")
             }
-        }.getOrElse {
-            RepoResult.Error("Updated locally; sync retry queued.")
+            resp.isSuccessful -> {
+                editPendingTasks { it - task.name }
+                RepoResult.Success(Unit)
+            }
+            else -> RepoResult.Error("Task update failed (${extractFrappeError(resp.code(), resp.errorBody()?.string())})")
         }
+    }
+
+    /** Marks a task Done from a reminder; does nothing if it already is. */
+    suspend fun completeTask(name: String) {
+        val task = taskDao.getByName(name) ?: return
+        if (!task.isCompleted) toggleTaskDone(task)
+    }
+
+    /** Throws when there is no connection. */
+    private suspend fun sendTaskStatus(service: FrappeApiService, name: String, status: String): retrofit2.Response<*> {
+        val resp = service.updateResource("CRM Task", name, mapOf("status" to status))
+        if (resp.code() != 404) return resp
+        return service.updateResource("ToDo", name, mapOf("status" to if (status == "Done") "Closed" else "Open"))
+    }
+
+    /** Sends task changes made offline. Returns those still waiting; one the CRM refuses is dropped. */
+    private suspend fun sendPendingTaskStatuses(): Map<String, String> {
+        val pending = editPendingTasks { it }
+        if (pending.isEmpty()) return pending
+        val service = runCatching { ensureCsrfService(credentialStore.getAuthSession()).second }.getOrNull() ?: return pending
+        for ((name, status) in pending) {
+            val code = runCatching { sendTaskStatus(service, name, status) }.getOrNull()?.code() ?: continue
+            if (code !in 200..299 && code != 404 && !com.example.dashboard.dropPendingOn(code)) continue
+            // Only if the rep has not changed it again meanwhile.
+            editPendingTasks { if (it[name] == status) it - name else it }
+        }
+        return editPendingTasks { it }
+    }
+
+    private fun editPendingTasks(change: (Map<String, String>) -> Map<String, String>): Map<String, String> = synchronized(pendingLock) {
+        val before = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_TASKS, null))
+        val after = change(before)
+        if (after != before) metaPrefs.edit().putString(KEY_PENDING_TASKS, com.example.dashboard.encodePendingStatuses(after)).apply()
+        after
     }
 
     suspend fun addExcludedNumber(phone: String, label: String) {
@@ -764,8 +847,7 @@ class CrmRepository(
     }
 
     suspend fun retryCallLog(callLogId: Long) {
-        val log = callLogDao.getById(callLogId) ?: return
-        callLogDao.update(log.copy(syncStatus = SyncStatus.PENDING.name, syncError = null))
+        callLogDao.requeue(callLogId)
         enqueueSyncWorker()
     }
 
@@ -805,18 +887,14 @@ class CrmRepository(
         if (queue.isEmpty()) return true
 
         var allSucceeded = true
-        for (item in queue) {
-            callLogDao.update(item.copy(syncStatus = SyncStatus.SYNCING.name, syncError = null))
+        for (queued in queue) {
+            callLogDao.markUploading(queued.id)
+            // Read again: the rep may have wrapped this call up while earlier ones uploaded.
+            val item = callLogDao.getById(queued.id) ?: continue
             val result = uploadSingleCallLog(service, session, item)
             if (result.isFailure) {
                 allSucceeded = false
-                callLogDao.update(
-                    item.copy(
-                        syncStatus = SyncStatus.FAILED.name,
-                        syncError = result.exceptionOrNull()?.localizedMessage ?: "Upload failed",
-                        retryCount = item.retryCount + 1
-                    )
-                )
+                callLogDao.markUploadFailed(item.id, result.exceptionOrNull()?.localizedMessage ?: "Upload failed")
             }
         }
         _syncStage.value = null
@@ -866,7 +944,7 @@ class CrmRepository(
 
         // Step 2: Create CRM Note FIRST so CRM Call Log's `note` Link field receives a valid CRM Note docname
         var createdNoteDocName: String? = null
-        val supportsCrmNoteRef = item.referenceDoctype in setOf("CRM Lead", "CRM Deal", "Lead", "Opportunity")
+        val supportsCrmNoteRef = item.referenceDoctype in NOTE_PARENTS
         if (!item.note.isNullOrBlank() && supportsCrmNoteRef && !item.referenceDocname.isNullOrBlank()) {
             _syncStage.value = "Creating CRM Note…"
             val noteResp = createNoteDoc(
@@ -1028,15 +1106,7 @@ class CrmRepository(
         }
 
         // Step 5: Mark synced and delete temporary local .m4a file ONLY after 200 OK
-        callLogDao.update(
-            item.copy(
-                frappeDocName = docName,
-                remoteAudioUrl = uploadedFileUrl,
-                localAudioPath = null,
-                syncStatus = SyncStatus.SYNCED.name,
-                syncError = null
-            )
-        )
+        callLogDao.markUploaded(item.id, docName, uploadedFileUrl)
         if (localFile != null && localFile.exists()) {
             runCatching { localFile.delete() }
         }
@@ -1280,7 +1350,8 @@ class CrmRepository(
         val last = cleanName.substringAfter(' ', "")
         // A number that already has a lead gets that lead, not a second one.
         com.example.queue.linkableDuplicate(log.phoneNumber, leadDao.getAll())?.let { existing ->
-            callLogDao.update(log.copy(referenceDoctype = "CRM Lead", referenceDocname = existing.name, matchedName = existing.leadName))
+            callLogDao.linkToRecord(callLogId, "CRM Lead", existing.name, existing.leadName)
+            enqueueSyncWorker()
             if (log.frappeDocName.isNotBlank()) {
                 runCatching {
                     service.updateResource(
@@ -1316,9 +1387,8 @@ class CrmRepository(
                     )
                 )
             )
-            callLogDao.update(
-                log.copy(referenceDoctype = "CRM Lead", referenceDocname = docname, matchedName = cleanName)
-            )
+            callLogDao.linkToRecord(callLogId, "CRM Lead", docname, cleanName)
+            enqueueSyncWorker()
             if (log.frappeDocName.isNotBlank()) {
                 runCatching {
                     service.updateResource(
@@ -1525,6 +1595,13 @@ class CrmRepository(
 
     companion object {
         private val NOTE_FALLBACK_CODES = setOf(403, 404)
+
+        /** Records whose CRM page shows notes. */
+        private val NOTE_PARENTS = setOf("CRM Lead", "CRM Deal", "Lead", "Opportunity")
+
+        internal fun noteFilters(record: CrmRecordRef, title: String): String =
+            "[[\"reference_doctype\",\"=\",\"${esc(record.doctype)}\"]," +
+                "[\"reference_docname\",\"=\",\"${esc(record.docname)}\"],[\"title\",\"=\",\"${esc(title)}\"]]"
         private const val DASHBOARD_MAX_ROWS = 25_000
         private const val PAGE_SIZE = 500
         private const val MAX_SYNC_ROWS = 5000
@@ -1559,6 +1636,7 @@ class CrmRepository(
         private const val KEY_UPDATE_FOUND = "update_found"
         private const val KEY_UPDATE_DISMISSED = "update_dismissed"
         private const val KEY_PENDING_STATUSES = "pending_lead_statuses"
+        private const val KEY_PENDING_TASKS = "pending_task_statuses"
 
         internal fun formatVisitTime(ms: Long, zone: java.util.TimeZone): String =
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = zone }.format(Date(ms))

@@ -39,7 +39,9 @@ data class FrappeLoginRequest(
 
 fun Map<String, Any?>.str(vararg keys: String): String {
     for (k in keys) {
-        val v = this[k]?.toString()?.trim()
+        val raw = this[k]
+        // JSON numbers arrive as Double. CRM Task names are numbers, and "12671.0" is not the task's name.
+        val v = if (raw is Double && raw % 1.0 == 0.0) raw.toLong().toString() else raw?.toString()?.trim()
         if (!v.isNullOrBlank() && v != "null") return v
     }
     return ""

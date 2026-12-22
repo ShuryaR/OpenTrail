@@ -299,6 +299,17 @@ fun PermissionWizardScreen(
                     onAction = { PermissionHelper.openAllFilesAccessSettings(context) }
                 )
 
+                WizardStepCard(
+                    stepNumber = 7,
+                    title = "Follow-up reminders on the lock screen (Optional)",
+                    description = "Lets a due follow-up ring with a full screen when the phone is locked. Try it in Settings, Follow-up reminders.",
+                    icon = Icons.Filled.Layers,
+                    isGranted = health.fullScreenReminders,
+                    actionLabel = "Allow full screen",
+                    testTag = "wizard_step_full_screen",
+                    onAction = { PermissionHelper.openFullScreenSettings(context) }
+                )
+
                 SelfTestCard(context, accessibilityReady = health.accessibilityEnabled)
 
                 // VoWiFi Warning Tip
@@ -448,7 +459,7 @@ private fun OemTipsCard(context: android.content.Context) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Tips for ${guide.brand}", style = MaterialTheme.typography.titleMedium)
             Text(
-                "These settings are easy to miss and are the usual reason recordings stop.",
+                "These settings are easy to miss and are the usual reason recordings stop or follow-ups do not ring.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

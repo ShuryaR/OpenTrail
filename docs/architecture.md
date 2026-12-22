@@ -33,7 +33,10 @@ OneBook Dialer is a single-APK native Android application written in **Kotlin** 
 | `com.example.data.remote` | `FrappeApiService.kt`, `FrappeDtos.kt`, `FrappeClientFactory.kt` | Dynamic Retrofit + OkHttp client injecting `Authorization: token <key>:<secret>` or `Cookie: sid=...`. |
 | `com.example.data.repository` | `CrmRepository.kt` | Coordinates Frappe pipeline sync, phone number matching, privacy/SIM filtering, call queue insertion, and private file + call log upload. |
 | `com.example.service` | `CallRecorderAccessibilityService.kt`, `CallStateReceiver.kt`, `CallerIdOverlayService.kt`, `AudioPlaybackManager.kt` | Telephony state tracking, `.m4a` call recording, OEM folder watcher fallback, floating Caller ID overlay, and authenticated audio playback. |
-| `com.example.worker` | `CallSyncWorker.kt` | `CoroutineWorker` uploading queued recordings and call logs when `NetworkType.CONNECTED`. |
+| `com.example.worker` | `CallSyncWorker.kt`, `TranscriptionWorker.kt`, `ModelDownloadWorker.kt` | Uploads queued recordings, call logs and transcripts when online; transcribes calls; fetches the speech model. |
+| `com.example.transcribe` | `CallTranscription.kt`, `TranscriptQueue.kt`, `CallTranscriber.kt`, `TranscriptNote.kt` | On-device call transcription, from recording to CRM note. See [Call Transcription](call-transcription.md). |
+| `com.example.reminders` | `FollowUpReminders.kt`, `ReminderPlan.kt`, `ReminderRingService.kt`, `ReminderActivity.kt` | Rings when a follow-up call is due. See [Follow-up Reminders](follow-up-reminders.md). |
+| `:whisper` module | `WhisperEngine.kt`, `jni.c` | whisper.cpp and silence detection behind a small Kotlin API. |
 | `com.example.util` | `PhoneNormalizer.kt`, `PermissionHelper.kt`, `SimManager.kt` | Phone digit normalization, permission/Accessibility/battery checks, and Dual-SIM `ACTION_CALL` dialing. |
 | `com.example.ui.*` | `screens/`, `components/`, `viewmodel/`, `theme/`, `navigation/` | Material 3 UI with `Plus Jakarta Sans`, `Inter`, and `JetBrains Mono`, adaptive `NavigationBar`/`NavigationRail`, and type-safe `@Serializable` navigation routes. |
 

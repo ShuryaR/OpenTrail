@@ -74,6 +74,8 @@ import com.example.data.local.AudioSourceOption
 import com.example.data.local.CallLogEntity
 import com.example.data.local.PrivacyFilterMode
 import com.example.data.local.SyncStatus
+import com.example.ui.components.CallTranscriptionSettings
+import com.example.ui.components.ReminderSettings
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.SettingsSyncViewModel
 import com.example.util.PhoneNormalizer
@@ -91,6 +93,7 @@ fun SettingsSyncScreen(
     onSignedOut: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val transcriptionStatus by viewModel.transcriptionStatus.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddExclusionDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
@@ -288,6 +291,27 @@ fun SettingsSyncScreen(
                                 modifier = Modifier.testTag("oem_watcher_switch")
                             )
                         }
+                    }
+                }
+
+                item {
+                    SectionCard(title = "Call transcription") {
+                        CallTranscriptionSettings(
+                            enabled = state.settings.transcribeCalls,
+                            status = transcriptionStatus,
+                            onEnabledChange = viewModel::setTranscribeCalls,
+                            onUseMobileData = viewModel::downloadSpeechModelNow
+                        )
+                    }
+                }
+
+                item {
+                    SectionCard(title = "Follow-up reminders") {
+                        ReminderSettings(
+                            rules = state.settings.reminders,
+                            onChange = viewModel::setReminders,
+                            onTest = viewModel::testReminder
+                        )
                     }
                 }
 

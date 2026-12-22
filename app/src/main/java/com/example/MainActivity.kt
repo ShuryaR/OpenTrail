@@ -221,7 +221,7 @@ private fun OneBookNavRoot(app: OneBookApplication) {
 
         composable<AppRoute.SyncAndSettings> {
             val settingsViewModel: SettingsSyncViewModel = viewModel(
-                factory = SettingsSyncViewModel.Factory(app, app.repository)
+                factory = SettingsSyncViewModel.Factory(app, app.repository, app.transcription)
             )
             SettingsSyncScreen(
                 viewModel = settingsViewModel,

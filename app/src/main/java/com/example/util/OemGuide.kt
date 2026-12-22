@@ -34,6 +34,7 @@ data class OemGuide(
                         "Security app, Permissions, Autostart: switch OneBook Dialer on.",
                         "App info, Battery saver: choose No restrictions.",
                         "In Recent apps, pull the OneBook Dialer card down and tap the lock icon.",
+                        "If follow-ups do not show on the lock screen, look in App info, Permissions for a lock screen or pop-up setting and allow it.",
                         "If Xiaomi's own call recorder is on, enable the OEM Recording Folder Watcher in app settings."
                     ),
                     suggestsFolderWatcher = true
@@ -43,7 +44,8 @@ data class OemGuide(
                     steps = listOf(
                         "Set Battery usage for OneBook Dialer to Unrestricted in App info.",
                         "If your phone has an Autostart or Auto launch list, switch OneBook Dialer on.",
-                        "Lock the app in Recent apps if your phone offers it."
+                        "Lock the app in Recent apps if your phone offers it.",
+                        "If follow-ups do not show on the lock screen, look in App info, Permissions for a lock screen or pop-up setting and allow it."
                     )
                 )
             }

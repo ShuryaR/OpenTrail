@@ -429,7 +429,7 @@ private fun NoteCard(note: CrmNoteEntity) {
                 )
             }
             Text(
-                text = note.content,
+                text = com.example.transcribe.noteAsText(note.content),
                 style = MaterialTheme.typography.bodyMedium
             )
         }

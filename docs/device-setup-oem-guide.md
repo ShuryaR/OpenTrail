@@ -29,6 +29,9 @@ On Android 13, 14, 15, and 16, sideloaded APKs have Accessibility Services greye
 
 ---
 
+### Follow-up reminders (optional)
+To let a due follow-up ring over the lock screen, allow full screens in setup step 7 (Android 14+). On Vivo, OPPO, Xiaomi and Realme also allow Auto launch, and any "show on lock screen" or "pop-up" permission in App info. Then use **Settings → Follow-up reminders → Test**.
+
 ## 2. VoWiFi (Wi-Fi Calling) Warning
 
 > **Important:** On several Android chipsets (MediaTek and select Snapdragon/Exynos firmware), enabling **Wi-Fi Calling (VoWiFi)** routes the remote caller's downlink audio through a hardware IMS path that mutes the remote party in `MediaRecorder` recordings.
