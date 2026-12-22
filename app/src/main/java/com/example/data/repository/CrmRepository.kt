@@ -386,38 +386,8 @@ class CrmRepository(
             }
 
             // 4. Tasks (CRM Task with ToDo fallback)
-            // Only the signed-in agent's own tasks: the Follow-ups card must not show or ring a colleague's list.
             val me = session.loggedInUser.trim()
-            val taskRows = listAllPaged(
-                service, "CRM Task", orderBy = "due_date asc",
-                fallbackDoctype = "ToDo", fallbackOrderBy = "date asc",
-                filters = if (me.isBlank()) null else "[[\"assigned_to\",\"=\",\"${esc(me)}\"]]"
-            )
-            if (taskRows != null) {
-                val tasks = taskRows.map { row ->
-                    val status = row.str("status").ifBlank { "Todo" }
-                    val completed = status.equals("Done", true) || status.equals("Closed", true)
-                    val refType = row.str("reference_doctype", "reference_type")
-                    val refName = row.str("reference_docname", "reference_name")
-                    val rawPhone = row.str("phone", "mobile_no")
-                    TaskEntity(
-                        name = row.str("name"),
-                        title = row.str("title", "description", "name"),
-                        description = row.str("description"),
-                        status = status,
-                        priority = row.str("priority").ifBlank { "Medium" },
-                        dueDate = row.str("due_date", "date"),
-                        referenceDoctype = refType,
-                        referenceDocname = refName,
-                        contactName = row.str("assigned_to", "reference_name"),
-                        phone = rawPhone,
-                        normalizedPhone = PhoneNormalizer.normalize(rawPhone),
-                        isCompleted = completed
-                    )
-                }.filter { it.name.isNotBlank() }
-                taskDao.clearAll()
-                taskDao.upsertAll(tasks)
-            }
+            syncTasks(service, me)
 
             _syncStage.value = "Syncing Tasks & Call Logs…"
             // 5. Recent CRM Call Logs
@@ -488,6 +458,44 @@ class CrmRepository(
             _syncStage.value = null
             RepoResult.Error(e.localizedMessage ?: "Failed to sync Frappe CRM records.")
         }
+    }
+
+    /** Reads only the rep's tasks, so a follow-up added in the CRM rings without the app being opened. */
+    suspend fun refreshTasks(): Boolean = withContext(Dispatchers.IO) {
+        val session = credentialStore.getAuthSession()
+        if (!session.isAuthenticated) return@withContext false
+        runCatching { syncTasks(FrappeClientFactory.createService(session), session.loggedInUser.trim()) }.isSuccess
+    }
+
+    private suspend fun syncTasks(service: FrappeApiService, me: String) {
+        val unsent = sendPendingTaskStatuses()
+        // Only the signed-in agent's own tasks: the Follow-ups card must not show or ring a colleague's list.
+        val rows = listAllPaged(
+            service, "CRM Task", orderBy = "due_date asc",
+            fallbackDoctype = "ToDo", fallbackOrderBy = "date asc",
+            filters = if (me.isBlank()) null else "[[\"assigned_to\",\"=\",\"${esc(me)}\"]]"
+        ) ?: return
+        // The rep's own Done wins over the CRM's older answer until it has been sent.
+        taskDao.replaceAll(rows.map { taskFromRow(it, unsent) }.filter { it.name.isNotBlank() })
+    }
+
+    private fun taskFromRow(row: Map<String, Any?>, unsent: Map<String, String>): TaskEntity {
+        val status = unsent[row.str("name")] ?: row.str("status").ifBlank { "Todo" }
+        val rawPhone = row.str("phone", "mobile_no")
+        return TaskEntity(
+            name = row.str("name"),
+            title = row.str("title", "description", "name"),
+            description = row.str("description"),
+            status = status,
+            priority = row.str("priority").ifBlank { "Medium" },
+            dueDate = row.str("due_date", "date"),
+            referenceDoctype = row.str("reference_doctype", "reference_type"),
+            referenceDocname = row.str("reference_docname", "reference_name"),
+            contactName = row.str("assigned_to", "reference_name"),
+            phone = rawPhone,
+            normalizedPhone = PhoneNormalizer.normalize(rawPhone),
+            isCompleted = status.equals("Done", true) || status.equals("Closed", true)
+        )
     }
 
     /**
@@ -774,22 +782,52 @@ class CrmRepository(
         val session = credentialStore.getAuthSession()
         if (!session.isAuthenticated) return@withContext RepoResult.Success(Unit)
 
-        val (_, service) = ensureCsrfService(session)
-        runCatching {
-            val crmResp = service.updateResource("CRM Task", task.name, mapOf("status" to nextStatus))
-            if (crmResp.isSuccessful) {
-                RepoResult.Success(Unit)
-            } else if (crmResp.code() == 404) {
-                val todoStatus = if (nextCompleted) "Closed" else "Open"
-                val todoResp = service.updateResource("ToDo", task.name, mapOf("status" to todoStatus))
-                if (todoResp.isSuccessful) RepoResult.Success(Unit)
-                else RepoResult.Error("Task update failed (${extractFrappeError(todoResp.code(), todoResp.errorBody()?.string())})")
-            } else {
-                RepoResult.Error("Task update failed (${extractFrappeError(crmResp.code(), crmResp.errorBody()?.string())})")
+        val resp = runCatching { sendTaskStatus(ensureCsrfService(session).second, task.name, nextStatus) }.getOrNull()
+        when {
+            resp == null -> {
+                editPendingTasks { it + (task.name to nextStatus) }
+                RepoResult.Error("Task saved here; it will be sent to the CRM when you are back online.")
             }
-        }.getOrElse {
-            RepoResult.Error("Updated locally; sync retry queued.")
+            resp.isSuccessful -> {
+                editPendingTasks { it - task.name }
+                RepoResult.Success(Unit)
+            }
+            else -> RepoResult.Error("Task update failed (${extractFrappeError(resp.code(), resp.errorBody()?.string())})")
         }
+    }
+
+    /** Marks a task Done from a reminder; does nothing if it already is. */
+    suspend fun completeTask(name: String) {
+        val task = taskDao.getByName(name) ?: return
+        if (!task.isCompleted) toggleTaskDone(task)
+    }
+
+    /** Throws when there is no connection. */
+    private suspend fun sendTaskStatus(service: FrappeApiService, name: String, status: String): retrofit2.Response<*> {
+        val resp = service.updateResource("CRM Task", name, mapOf("status" to status))
+        if (resp.code() != 404) return resp
+        return service.updateResource("ToDo", name, mapOf("status" to if (status == "Done") "Closed" else "Open"))
+    }
+
+    /** Sends task changes made offline. Returns those still waiting; one the CRM refuses is dropped. */
+    private suspend fun sendPendingTaskStatuses(): Map<String, String> {
+        val pending = editPendingTasks { it }
+        if (pending.isEmpty()) return pending
+        val service = runCatching { ensureCsrfService(credentialStore.getAuthSession()).second }.getOrNull() ?: return pending
+        for ((name, status) in pending) {
+            val code = runCatching { sendTaskStatus(service, name, status) }.getOrNull()?.code() ?: continue
+            if (code !in 200..299 && code != 404 && !com.example.dashboard.dropPendingOn(code)) continue
+            // Only if the rep has not changed it again meanwhile.
+            editPendingTasks { if (it[name] == status) it - name else it }
+        }
+        return editPendingTasks { it }
+    }
+
+    private fun editPendingTasks(change: (Map<String, String>) -> Map<String, String>): Map<String, String> = synchronized(pendingLock) {
+        val before = com.example.dashboard.decodePendingStatuses(metaPrefs.getString(KEY_PENDING_TASKS, null))
+        val after = change(before)
+        if (after != before) metaPrefs.edit().putString(KEY_PENDING_TASKS, com.example.dashboard.encodePendingStatuses(after)).apply()
+        after
     }
 
     suspend fun addExcludedNumber(phone: String, label: String) {
@@ -1598,6 +1636,7 @@ class CrmRepository(
         private const val KEY_UPDATE_FOUND = "update_found"
         private const val KEY_UPDATE_DISMISSED = "update_dismissed"
         private const val KEY_PENDING_STATUSES = "pending_lead_statuses"
+        private const val KEY_PENDING_TASKS = "pending_task_statuses"
 
         internal fun formatVisitTime(ms: Long, zone: java.util.TimeZone): String =
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = zone }.format(Date(ms))

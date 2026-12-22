@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -100,6 +101,19 @@ interface TaskDao {
 
     @Query("DELETE FROM tasks")
     suspend fun clearAll()
+
+    @Query("SELECT * FROM tasks")
+    suspend fun getAll(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE name = :name LIMIT 1")
+    suspend fun getByName(name: String): TaskEntity?
+
+    /** In one step, so nothing sees an empty list in between. */
+    @Transaction
+    suspend fun replaceAll(items: List<TaskEntity>) {
+        clearAll()
+        upsertAll(items)
+    }
 }
 
 @Dao

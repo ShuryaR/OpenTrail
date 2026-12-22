@@ -2,6 +2,7 @@ package com.example.util
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -19,7 +20,8 @@ data class DeviceHealthStatus(
     val accessibilityEnabled: Boolean,
     val batteryOptimizationIgnored: Boolean,
     val overlayGranted: Boolean,
-    val allFilesAccess: Boolean = true
+    val allFilesAccess: Boolean = true,
+    val fullScreenReminders: Boolean = true
 ) {
     val allCoreReady: Boolean
         get() = phoneAndCallLogGranted &&
@@ -97,7 +99,8 @@ object PermissionHelper {
             accessibilityEnabled = isAccessibilityServiceEnabled(context),
             batteryOptimizationIgnored = isBatteryOptimizationIgnored(context),
             overlayGranted = canDrawOverlays(context),
-            allFilesAccess = hasAllFilesAccess()
+            allFilesAccess = hasAllFilesAccess(),
+            fullScreenReminders = canShowFullScreen(context)
         )
     }
 
@@ -133,6 +136,20 @@ object PermissionHelper {
     fun hasAllFilesAccess(): Boolean =
         android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R ||
             android.os.Environment.isExternalStorageManager()
+
+    /** Android 14 lets the user switch off full screens, such as a ringing follow-up, for one app. */
+    fun canShowFullScreen(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    fun openFullScreenSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val intent = Intent(
+            Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }.onFailure { openAppInfoForRestrictedSettings(context) }
+    }
 
     fun openAllFilesAccessSettings(context: Context) {
         val intent = Intent(

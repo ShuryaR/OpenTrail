@@ -11,6 +11,8 @@ import com.example.data.local.CallLogEntity
 import com.example.data.local.ExcludedNumberEntity
 import com.example.data.local.PrivacyFilterMode
 import com.example.data.repository.CrmRepository
+import com.example.reminders.ReminderAlarm
+import com.example.reminders.ReminderRules
 import com.example.transcribe.CallTranscription
 import com.example.transcribe.TranscriptionStatus
 import com.example.util.SimManager
@@ -107,6 +109,16 @@ class SettingsSyncViewModel(
 
     fun setOemWatcherEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.credentialStore.setOemWatcherEnabled(enabled) }
+    }
+
+    fun setReminders(rules: ReminderRules) {
+        viewModelScope.launch { repository.credentialStore.setReminders(rules) }
+    }
+
+    /** Uses a real alarm, so it also shows whether this phone lets the app ring while locked. */
+    fun testReminder() {
+        ReminderAlarm(context).setTest(System.currentTimeMillis() + 10_000L)
+        _message.value = "Lock the phone now. It should ring in 10 seconds."
     }
 
     fun setTranscribeCalls(enabled: Boolean) {

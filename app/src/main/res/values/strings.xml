@@ -10,6 +10,12 @@
     <string name="channel_post_call_desc">Quick disposition prompts after calls and incoming CRM caller ID alerts</string>
     <string name="channel_sync_name">CRM Background Sync</string>
     <string name="channel_sync_desc">Uploads call logs and audio recordings to Frappe CRM</string>
+    <string name="channel_reminder_name">Follow-up Reminders</string>
+    <string name="channel_reminder_desc">Rings when a follow-up call is due</string>
+    <string name="channel_reminder_missed_name">Missed Follow-up Reminders</string>
+    <string name="channel_reminder_missed_desc">Follow-ups that rang and were not answered</string>
+    <string name="channel_task_due_name">Tasks Due</string>
+    <string name="channel_task_due_desc">CRM tasks that are due and are not calls</string>
 
     <!-- Auth & Onboarding -->
     <string name="login_title">Connect to Frappe CRM</string>

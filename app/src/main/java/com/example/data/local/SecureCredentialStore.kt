@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.reminders.ReminderRules
 import com.example.util.WorkSimPreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -107,7 +108,8 @@ data class AppSettings(
     val lastSyncEpochMs: Long = 0L,
     val dailyCallGoal: Int = DEFAULT_DAILY_GOAL,
     /** Off until the rep turns it on: it downloads a large speech model. */
-    val transcribeCalls: Boolean = false
+    val transcribeCalls: Boolean = false,
+    val reminders: ReminderRules = ReminderRules()
 )
 
 /**
@@ -139,6 +141,10 @@ class SecureCredentialStore(private val context: Context) {
         private val KEY_LAST_SYNC_MS = longPreferencesKey("last_sync_ms")
         private val KEY_DAILY_CALL_GOAL = intPreferencesKey("daily_call_goal")
         private val KEY_TRANSCRIBE_CALLS = booleanPreferencesKey("transcribe_calls")
+        private val KEY_REMINDERS_ON = booleanPreferencesKey("reminders_on")
+        private val KEY_REMINDERS_START = intPreferencesKey("reminders_start")
+        private val KEY_REMINDERS_END = intPreferencesKey("reminders_end")
+        private val KEY_REMINDERS_DATE_ONLY = intPreferencesKey("reminders_date_only")
     }
 
     val authSessionFlow: Flow<AuthSession> = context.oneBookDataStore.data.map { prefs ->
@@ -165,7 +171,18 @@ class SecureCredentialStore(private val context: Context) {
             vowifiTipDismissed = prefs[KEY_VOWIFI_DISMISSED] ?: false,
             lastSyncEpochMs = prefs[KEY_LAST_SYNC_MS] ?: 0L,
             dailyCallGoal = (prefs[KEY_DAILY_CALL_GOAL] ?: DEFAULT_DAILY_GOAL).coerceIn(5, 200),
-            transcribeCalls = prefs[KEY_TRANSCRIBE_CALLS] ?: false
+            transcribeCalls = prefs[KEY_TRANSCRIBE_CALLS] ?: false,
+            reminders = reminderRules(prefs)
+        )
+    }
+
+    private fun reminderRules(prefs: Preferences): ReminderRules {
+        val default = ReminderRules()
+        return ReminderRules(
+            enabled = prefs[KEY_REMINDERS_ON] ?: default.enabled,
+            startMinute = prefs[KEY_REMINDERS_START] ?: default.startMinute,
+            endMinute = prefs[KEY_REMINDERS_END] ?: default.endMinute,
+            dateOnlyMinute = prefs[KEY_REMINDERS_DATE_ONLY] ?: default.dateOnlyMinute
         )
     }
 
@@ -256,6 +273,15 @@ class SecureCredentialStore(private val context: Context) {
 
     suspend fun setTranscribeCalls(enabled: Boolean) {
         context.oneBookDataStore.edit { it[KEY_TRANSCRIBE_CALLS] = enabled }
+    }
+
+    suspend fun setReminders(rules: ReminderRules) {
+        context.oneBookDataStore.edit {
+            it[KEY_REMINDERS_ON] = rules.enabled
+            it[KEY_REMINDERS_START] = rules.startMinute
+            it[KEY_REMINDERS_END] = rules.endMinute
+            it[KEY_REMINDERS_DATE_ONLY] = rules.dateOnlyMinute
+        }
     }
 
     suspend fun setDailyCallGoal(goal: Int) {

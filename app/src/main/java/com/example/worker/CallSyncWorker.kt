@@ -14,6 +14,8 @@ class CallSyncWorker(
         val app = applicationContext as? OneBookApplication ?: return Result.failure()
         val callsSent = app.repository.syncPendingQueueOnce()
         val transcriptsSent = app.repository.postTranscripts()
+        // Set the alarm here too: Android may stop the app as soon as this returns.
+        if (app.repository.refreshTasks()) app.reminders.reschedule()
         return if (callsSent && transcriptsSent) Result.success() else Result.retry()
     }
 }
