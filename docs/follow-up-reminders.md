@@ -29,7 +29,7 @@ The ringing follows the phone's silent and vibrate switch.
 
 ## How it works
 
-`FollowUpReminders` sets one Android alarm, for the next task due. It is set again when tasks, settings or the sign-in change, and after a restart, app update or clock change. The 15-minute background sync also reads tasks, so a new task can take 15 minutes or more to reach the phone. Create a follow-up a little ahead of its time.
+`FollowUpReminders` sets one Android alarm, for the next task due. It is set again when tasks, settings or the sign-in change, and after a restart, app update or clock change. It is the kind a clock app sets, because Vivo delays others while the screen is off, so the phone shows its alarm icon. The 15-minute background sync also reads tasks, so a new task can take 15 minutes or more to reach the phone. Create a follow-up a little ahead of its time.
 
 `ReminderReceiver` runs when the alarm fires, `ReminderRingService` plays the ringtone, and `ReminderActivity` is the full screen.
 
