@@ -36,6 +36,9 @@ import com.example.data.remote.dbl
 import com.example.data.remote.extractFrappeError
 import com.example.data.remote.integer
 import com.example.data.remote.str
+import com.example.data.remote.readProblem
+import com.example.data.remote.readWithRetry
+import com.example.dashboard.LastDashboard
 import com.example.recording.MAX_UPLOAD_BYTES
 import com.example.recording.RecordingShrinker
 import com.example.recording.recordingFitsCall
@@ -61,6 +64,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1481,7 +1485,8 @@ class CrmRepository(
         if (!session.isAuthenticated) return@withContext false
         runCatching {
             // The CRM has no get_roles method; a user can read their own User document, which lists roles.
-            val resp = FrappeClientFactory.createService(session).getUser(session.loggedInUser.trim())
+            val service = FrappeClientFactory.createService(session)
+            val resp = readWithRetry { service.getUser(session.loggedInUser.trim()) }
             resp.isSuccessful && isManagerRole(rolesFromUserDoc(resp.body()?.data.orEmpty()))
         }.getOrDefault(false)
     }
@@ -1496,14 +1501,29 @@ class CrmRepository(
         fields: String,
         filters: String?,
         fallbackDoctype: String? = null,
-        maxRows: Int = DASHBOARD_MAX_ROWS
+        maxRows: Int = DASHBOARD_MAX_ROWS,
+        onFailure: (code: Int?) -> Unit = {}
     ): com.example.data.remote.PagedRows? {
         suspend fun read(dt: String) = com.example.data.remote.fetchAllPages(PAGE_SIZE, maxRows) { start, limit ->
-            val resp = service.listResources(dt, fields = fields, limit = limit, start = start, orderBy = "creation desc", filters = filters)
-            if (resp.isSuccessful) resp.body()?.data.orEmpty() else null
+            val resp = try {
+                readWithRetry { service.listResources(dt, fields = fields, limit = limit, start = start, orderBy = "creation desc", filters = filters) }
+            } catch (e: IOException) {
+                null
+            }
+            if (resp?.isSuccessful == true) {
+                resp.body()?.data.orEmpty()
+            } else {
+                android.util.Log.w("CrmRepository", "$dt list failed at row $start: HTTP ${resp?.code() ?: "no answer"}")
+                onFailure(resp?.code())
+                null
+            }
         }
         return read(doctype) ?: fallbackDoctype?.let { read(it) }
     }
+
+    /** The last dashboard loaded, so a failed refresh or reopening the screen does not leave it empty. Memory only. */
+    @Volatile
+    var lastDashboard: LastDashboard? = null
 
     /**
      * Calls, leads and deals created since [sinceMs] for the dashboard. With [teamWide] false only the
@@ -1527,12 +1547,16 @@ class CrmRepository(
                     fun ownerFilters(vararg fields: String): List<String?> =
                         if (teamWide) listOf(dashboardFilters("creation", since))
                         else fields.map { dashboardFilters("creation", since, it, me) }
-                    suspend fun readAll(doctype: String, fields: String, filterList: List<String?>, fallback: String? = null) =
-                        filterList.map { f -> async { listAllPagedResult(service, doctype, fields, f, fallback) } }
+                    suspend fun readAll(
+                        doctype: String, fields: String, filterList: List<String?>, fallback: String? = null, onFailure: (Int?) -> Unit = {}
+                    ) = filterList.map { f -> async { listAllPagedResult(service, doctype, fields, f, fallback, onFailure = onFailure) } }
                             .map { it.await() }
 
                     val callFields = "[\"name\",\"id\",\"type\",\"status\",\"duration\",\"caller\",\"receiver\",\"owner\",\"note\",\"start_time\",\"creation\",\"from\",\"to\",\"reference_docname\"]"
-                    val calls = async { readAll("CRM Call Log", callFields, ownerFilters("caller", "receiver", "owner")) }
+                    val callFailure = java.util.concurrent.atomic.AtomicReference<Int?>(null)
+                    val calls = async {
+                        readAll("CRM Call Log", callFields, ownerFilters("caller", "receiver", "owner")) { callFailure.set(it) }
+                    }
                     val leads = async { readAll("CRM Lead", "[\"name\",\"lead_owner\",\"owner\",\"creation\",\"source\",\"status\"]", ownerFilters("lead_owner", "owner"), "Lead") }
                     val deals = async { readAll("CRM Deal", "[\"name\",\"deal_owner\",\"owner\",\"creation\"]", ownerFilters("deal_owner", "owner"), "Opportunity") }
                     val notes = async {
@@ -1548,7 +1572,9 @@ class CrmRepository(
                     }
 
                     val callResults = calls.await()
-                    if (callResults.any { it == null }) return@coroutineScope RepoResult.Error("Could not load call logs.")
+                    if (callResults.all { it == null }) {
+                        return@coroutineScope RepoResult.Error(readProblem("call logs", callFailure.get()))
+                    }
                     val leadResults = leads.await()
                     val dealResults = deals.await()
                     val noteResult = notes.await()
@@ -1570,7 +1596,7 @@ class CrmRepository(
                             contactKey = com.example.dashboard.contactKeyOf(item.phoneNumber, item.referenceDocname)
                         )
                     }
-                    val partial = callResults.any { it?.truncated == true } ||
+                    val partial = callResults.any { it == null || it.truncated } ||
                         leadResults.any { it == null || it.truncated } ||
                         dealResults.any { it == null || it.truncated } ||
                         noteResult == null || noteResult.truncated

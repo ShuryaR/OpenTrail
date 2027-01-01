@@ -13,6 +13,9 @@ data class DashboardData(
     val partial: Boolean = false
 )
 
+/** A loaded dashboard and whose it is: another user signing in on this phone must not see it. */
+data class LastDashboard(val user: String, val isManager: Boolean, val data: DashboardData)
+
 /**
  * When the call happened: the `start_time` the app writes from the phone's clock, not `creation`,
  * which is when the row was uploaded (a call made offline on Sunday night syncs on Monday).
