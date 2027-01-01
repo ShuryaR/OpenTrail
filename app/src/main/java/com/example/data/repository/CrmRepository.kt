@@ -40,6 +40,8 @@ import com.example.recording.MAX_UPLOAD_BYTES
 import com.example.recording.RecordingShrinker
 import com.example.recording.recordingFitsCall
 import com.example.recording.recordingSeconds
+import com.example.transcribe.CallLogNotes
+import com.example.transcribe.crmCallId
 import com.example.transcribe.CallTranscriptEntity
 import com.example.transcribe.CallTranscription
 import com.example.transcribe.CrmRecordRef
@@ -694,18 +696,21 @@ class CrmRepository(
         enqueueSyncWorker()
     }
 
-    /** Adds finished transcripts to their leads and deals as notes. False if any must be tried again. */
+    /** Adds finished transcripts to the CRM as notes. False if any must be tried again. */
     suspend fun postTranscripts(): Boolean = withContext(Dispatchers.IO) {
         val session = credentialStore.getAuthSession()
         if (!session.isAuthenticated) return@withContext true
-        transcription.queue.postReady(::recordForTranscript) { record, note, mayExist ->
-            runCatching { postTranscriptNote(ensureCsrfService(session).second, record, note, mayExist) }
-                .getOrElse { it.localizedMessage ?: "Could not reach the CRM" }
+        val callNotes = CallLogNotes { ensureCsrfService(session).second }
+        transcription.queue.postReady({ leadOrDealFor(it) ?: callNotes.recordFor(it) }) { record, note, mayExist ->
+            runCatching {
+                if (record.doctype == CallLogNotes.DOCTYPE) callNotes.post(record, note)
+                else postTranscriptNote(ensureCsrfService(session).second, record, note, mayExist)
+            }.getOrElse { it.localizedMessage ?: "Could not reach the CRM" }
         }
     }
 
     /** The lead or deal a transcript goes on; null while the number belongs to neither. Contacts hold no notes. */
-    private suspend fun recordForTranscript(transcript: CallTranscriptEntity): CrmRecordRef? {
+    private suspend fun leadOrDealFor(transcript: CallTranscriptEntity): CrmRecordRef? {
         val doctype = transcript.referenceDoctype
         val docname = transcript.referenceDocname
         if (doctype in NOTE_PARENTS && !docname.isNullOrBlank()) return CrmRecordRef(doctype!!, docname)
@@ -985,7 +990,7 @@ class CrmRepository(
         val dtFormatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val startTimeStr = dtFormatter.format(Date(item.timestampMs))
         val endTimeStr = dtFormatter.format(Date(item.timestampMs + (item.durationSeconds * 1000L)))
-        val callUniqueId = "onebook-${item.id}-${item.timestampMs}"
+        val callUniqueId = crmCallId(item.id, item.timestampMs)
 
         // NOTE: Frappe requires `from`/`to` and validates them as Phone Numbers, so never put the
         // rep's email/name in them (HTTP 417). The rep is identified via `caller`/`receiver`.

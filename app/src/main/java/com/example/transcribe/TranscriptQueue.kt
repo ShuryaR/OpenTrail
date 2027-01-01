@@ -80,7 +80,7 @@ class TranscriptQueue(
     }
 
     /**
-     * Sends finished transcripts. [recordFor] finds the lead or deal, or null while there is none yet;
+     * Sends finished transcripts. [recordFor] finds where a transcript goes, or null while that is not in the CRM yet;
      * [post] creates the note and returns an error text, or null when it worked. Its last argument is true when
      * an earlier try may have reached the CRM without the phone hearing back. False if anything must be retried.
      */
@@ -117,7 +117,7 @@ class TranscriptQueue(
     /** Forgets everything not yet sent. */
     suspend fun clear() = dao.all().forEach { remove(it) }
 
-    /** A conversation with someone who never became a lead must not stay on the phone for ever. */
+    /** A conversation whose call never reached the CRM must not stay on the phone for ever. */
     private suspend fun deleteExpired() {
         val oldest = now() - TimeUnit.DAYS.toMillis(KEEP_DAYS)
         dao.all().filter { it.callTimestampMs < oldest }.forEach { remove(it) }

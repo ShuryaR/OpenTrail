@@ -16,7 +16,7 @@ enum class TranscriptStatus {
     /** The recording still has to be transcribed. */
     WAITING,
 
-    /** Transcribed; waiting for a lead to belong to, or for the network. */
+    /** Transcribed; waiting for its call to reach the CRM, or for the network. */
     READY,
 
     /** Given up on. */

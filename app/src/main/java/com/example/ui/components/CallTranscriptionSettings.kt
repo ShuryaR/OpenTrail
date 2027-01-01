@@ -38,7 +38,7 @@ fun CallTranscriptionSettings(
         Column(modifier = Modifier.weight(1f)) {
             Text("Add call transcripts to the CRM", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Hint(
-                "Recorded calls are turned into text on this phone and added as a note on the lead or deal. " +
+                "Recorded calls are turned into text on this phone and added as a note on the lead or deal, or on the call itself when there is neither. " +
                     "Needs one 265 MB download. Turning this off deletes transcripts that have not been sent."
             )
         }
@@ -71,7 +71,7 @@ private fun ModelDownload(status: TranscriptionStatus, onUseMobileData: () -> Un
 internal fun transcriptionSummary(status: TranscriptionStatus): List<String> = buildList {
     if (status.waiting > 0) add("${calls(status.waiting)} waiting to be transcribed.")
     if (status.notSent > 0) {
-        add("${calls(status.notSent)} transcribed but not sent yet. A number with no lead waits up to 30 days for one.")
+        add("${calls(status.notSent)} transcribed but not sent yet. Each goes out once its call is in the CRM.")
     }
     if (status.failed > 0) add("${calls(status.failed)} could not be transcribed.")
 }
