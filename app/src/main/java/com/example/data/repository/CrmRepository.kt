@@ -36,6 +36,10 @@ import com.example.data.remote.dbl
 import com.example.data.remote.extractFrappeError
 import com.example.data.remote.integer
 import com.example.data.remote.str
+import com.example.recording.MAX_UPLOAD_BYTES
+import com.example.recording.RecordingShrinker
+import com.example.recording.recordingFitsCall
+import com.example.recording.recordingSeconds
 import com.example.transcribe.CallTranscriptEntity
 import com.example.transcribe.CallTranscription
 import com.example.transcribe.CrmRecordRef
@@ -460,6 +464,15 @@ class CrmRepository(
         }
     }
 
+    /**
+     * For the background sync. Leads are read too once an hour: a transcript finds its lead in the copy on this phone,
+     * and used to wait until the rep refreshed by hand.
+     */
+    suspend fun refreshInBackground(): Boolean {
+        val age = System.currentTimeMillis() - credentialStore.getSettings().lastSyncEpochMs
+        return if (age > LEADS_MAX_AGE_MS) refreshAllPipeline() is RepoResult.Success else refreshTasks()
+    }
+
     /** Reads only the rep's tasks, so a follow-up added in the CRM rings without the app being opened. */
     suspend fun refreshTasks(): Boolean = withContext(Dispatchers.IO) {
         val session = credentialStore.getAuthSession()
@@ -626,13 +639,15 @@ class CrmRepository(
     ): Long {
         val normalized = PhoneNormalizer.normalize(phoneNumber)
         val match = matchPhoneToCrm(phoneNumber)
+        val audioSeconds = localAudioPath?.let { recordingSeconds(File(it)) }
+        val ownRecording = localAudioPath?.takeIf { audioSeconds == null || recordingFitsCall(audioSeconds, durationSeconds) }
         val entity = CallLogEntity(
             phoneNumber = phoneNumber,
             normalizedPhone = normalized,
             direction = direction.name,
             durationSeconds = durationSeconds,
             timestampMs = timestampMs,
-            localAudioPath = localAudioPath,
+            localAudioPath = ownRecording,
             referenceDoctype = match?.doctype,
             referenceDocname = match?.docname,
             matchedName = match?.displayName,
@@ -907,7 +922,7 @@ class CrmRepository(
         item: CallLogEntity
     ): Result<Unit> = runCatching {
         var uploadedFileUrl: String? = item.remoteAudioUrl
-        val localFile = item.localAudioPath?.let { File(it) }
+        val localFile = if (uploadedFileUrl.isNullOrBlank()) recordingToUpload(item) else item.localAudioPath?.let { File(it) }
 
         // Step 1: Upload .m4a recording as Private File (is_private = 1)
         // Uses Home root (never a nonexistent subfolder) and falls back to unattached upload if parent doc rejects attach.
@@ -928,7 +943,7 @@ class CrmRepository(
             }
 
             var uploadResp = service.uploadPrivateFile(primaryParts)
-            if (!uploadResp.isSuccessful && hasRef) {
+            if (!uploadResp.isSuccessful && uploadResp.code() != 413 && hasRef) {
                 // Retry standalone private upload if parent doctype/docname denied attachment
                 val retryFilePart = MultipartBody.Part.createFormData("file", localFile.name, reqFile)
                 val retryPrivatePart = MultipartBody.Part.createFormData("is_private", "1")
@@ -1110,6 +1125,29 @@ class CrmRepository(
         if (localFile != null && localFile.exists()) {
             runCatching { localFile.delete() }
         }
+    }
+
+    /** True when the next upload pass has a recording to shrink, which takes minutes. */
+    suspend fun hasRecordingToShrink(): Boolean = callLogDao.getUploadQueue().any { item ->
+        val file = item.localAudioPath?.let { File(it) }
+        item.remoteAudioUrl.isNullOrBlank() && file != null && file.length() > MAX_UPLOAD_BYTES &&
+            recordingFitsCall(recordingSeconds(file) ?: 0, item.durationSeconds)
+    }
+
+    /**
+     * The file to upload for a call, made small enough for the CRM. Null when there is none, or when it is far longer
+     * than the call: versions up to 1.3.0 could leave the microphone on between calls. Such a file stays on the phone.
+     */
+    private suspend fun recordingToUpload(item: CallLogEntity): File? {
+        val file = item.localAudioPath?.let { File(it) }?.takeIf { it.length() > 0L } ?: return null
+        val seconds = recordingSeconds(file)
+        if (seconds != null && !recordingFitsCall(seconds, item.durationSeconds)) return null
+        if (file.length() <= MAX_UPLOAD_BYTES) return file
+        _syncStage.value = "Shrinking a long recording…"
+        val small = RecordingShrinker.shrink(file, context.cacheDir)
+        callLogDao.setLocalAudio(item.id, small.absolutePath)
+        file.delete()
+        return small
     }
 
     /**
@@ -1550,11 +1588,13 @@ class CrmRepository(
         }
 
     fun schedulePeriodicSync() {
+        // Up to 1.3.0 these could be waiting hours for their next try, holding back everything behind them.
+        listOf("onebook_call_sync", "onebook_call_sync_periodic").forEach { WorkManager.getInstance(context).cancelUniqueWork(it) }
         val request = androidx.work.PeriodicWorkRequestBuilder<CallSyncWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            "onebook_call_sync_periodic",
+            PERIODIC_SYNC_WORK,
             androidx.work.ExistingPeriodicWorkPolicy.KEEP,
             request
         )
@@ -1571,7 +1611,7 @@ class CrmRepository(
             .build()
 
         WorkManager.getInstance(context).enqueueUniqueWork(
-            "onebook_call_sync",
+            SYNC_WORK,
             ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
@@ -1594,6 +1634,9 @@ class CrmRepository(
     }
 
     companion object {
+        private const val SYNC_WORK = "onebook_sync"
+        private const val PERIODIC_SYNC_WORK = "onebook_sync_periodic"
+        private const val LEADS_MAX_AGE_MS = 60 * 60_000L
         private val NOTE_FALLBACK_CODES = setOf(403, 404)
 
         /** Records whose CRM page shows notes. */

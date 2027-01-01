@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import com.example.callercard.toJson
 import android.content.pm.PackageManager
 import android.provider.CallLog
@@ -23,9 +24,13 @@ import com.example.data.local.CallDirection
 import com.example.util.PhoneNormalizer
 import com.example.util.SimManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Pure rules for when the ringing card is shown. */
 object CardPolicy {
@@ -49,195 +54,220 @@ class CallStateReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? OneBookApplication ?: return
         val pendingResult = goAsync()
 
-        CoroutineScope(Dispatchers.IO).launch {
+        // Started on this thread, so the lock is taken in the order Android announced the changes. Without an order, a
+        // call dropped at once could stop its recording before it had started, leaving the microphone on for the next hour.
+        CoroutineScope(Dispatchers.IO).launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                handleStateChange(app, state, phoneNumber)
+                val slowPart = order.withLock { withContext(Dispatchers.IO) { onState(app, state, phoneNumber) } }
+                withContext(Dispatchers.IO) { slowPart?.invoke() }
             } finally {
                 pendingResult.finish()
             }
         }
     }
 
-    private suspend fun handleStateChange(
-        app: OneBookApplication,
-        state: String,
-        incomingNumber: String?
-    ) {
+    /** Updates what is known about the call and the recorder. Returns the work that may take seconds, to run unlocked. */
+    private suspend fun onState(app: OneBookApplication, state: String, number: String?): (suspend () -> Unit)? {
         val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val prevState = prefs.getString(KEY_LAST_STATE, TelephonyManager.EXTRA_STATE_IDLE)
+        val previous = prefs.getString(KEY_LAST_STATE, TelephonyManager.EXTRA_STATE_IDLE)
+        val step = CallStep.of(previous, state)
+        // During a waiting call the phone is still on the first one.
+        if (step != CallStep.WAITING_CALL) prefs.edit().putString(KEY_LAST_STATE, state).apply()
 
-        when (state) {
-            TelephonyManager.EXTRA_STATE_RINGING -> {
-                markCallStart(prefs, prevState)
-                if (!incomingNumber.isNullOrBlank()) {
+        return when (step) {
+            CallStep.RINGING -> {
+                markCallStart(prefs, previous)
+                if (!number.isNullOrBlank()) {
                     prefs.edit()
-                        .putString(KEY_ACTIVE_NUMBER, incomingNumber)
+                        .putString(KEY_ACTIVE_NUMBER, number)
                         .putString(KEY_CALL_DIRECTION, CallDirection.INCOMING.name)
                         .apply()
                 }
-                // Every ringing call gets a card: who it is from the CRM, or "new number" with a Create lead
-                // button. Some phones give no number while ringing; that case shows "Unknown caller".
-                val ringMs = System.currentTimeMillis()
-                if (incomingNumber.isNullOrBlank()) {
-                    // Android often announces the ring twice, first with no number. Wait briefly so a number
-                    // that follows is shown instead of "Unknown caller", and skip if the call already ended.
-                    kotlinx.coroutines.delay(NUMBER_WAIT_MS)
-                    if (CardPolicy.skipBlankRing(
-                            prefs.getLong(KEY_CARD_SHOWN_MS, 0L), prefs.getLong(KEY_CALL_START_MS, 0L),
-                            prefs.getLong(KEY_IDLE_MS, 0L), ringMs
-                        )
-                    ) {
-                        prefs.edit().putString(KEY_LAST_STATE, state).apply()
-                        return
-                    }
-                }
-                runCatching {
-                    val input = app.repository.callerCardInput(incomingNumber)
-                    val allowed = CardPolicy.allowed(
-                        known = input.known,
-                        excluded = app.repository.isExcludedNumber(incomingNumber.orEmpty()),
-                        crmOnly = app.credentialStore.getSettings().privacyFilterMode == com.example.data.local.PrivacyFilterMode.CRM_ONLY
-                    )
-                    if (!allowed) return@runCatching
-                    prefs.edit().putLong(KEY_CARD_SHOWN_MS, ringMs).apply()
-                    val card = com.example.callercard.buildCallerCard(input, System.currentTimeMillis())
-                    val overlayIntent = Intent(app, CallerIdOverlayService::class.java).apply {
-                        putExtra(CallerIdOverlayService.EXTRA_CARD_JSON, card.toJson())
-                        putExtra(CallerIdOverlayService.EXTRA_PHONE, incomingNumber.orEmpty())
-                        putExtra(CallerIdOverlayService.EXTRA_DOCTYPE, input.docType)
-                        putExtra(CallerIdOverlayService.EXTRA_DOCNAME, input.docName)
-                    }
-                    app.startService(overlayIntent)
-                }
+                { showCallerCard(app, prefs, number) }
             }
-
-            TelephonyManager.EXTRA_STATE_OFFHOOK -> {
-                markCallStart(prefs, prevState)
-                val number = incomingNumber?.takeIf { it.isNotBlank() }
-                    ?: prefs.getString(KEY_ACTIVE_NUMBER, "").orEmpty()
-                val direction = if (prevState == TelephonyManager.EXTRA_STATE_RINGING) {
-                    CallDirection.INCOMING.name
-                } else {
-                    CallDirection.OUTGOING.name
+            CallStep.WAITING_CALL -> ({ showCallerCard(app, prefs, number) })
+            CallStep.TALKING -> {
+                markCallStart(prefs, previous)
+                startTalking(app, prefs, number, answeredIncoming = previous == TelephonyManager.EXTRA_STATE_RINGING)
+                null
+            }
+            CallStep.STILL_TALKING -> {
+                if (!number.isNullOrBlank() && prefs.getString(KEY_ACTIVE_NUMBER, "").isNullOrBlank()) {
+                    prefs.edit().putString(KEY_ACTIVE_NUMBER, number).apply()
                 }
-                prefs.edit()
-                    .putString(KEY_ACTIVE_NUMBER, number)
-                    .putString(KEY_CALL_DIRECTION, direction)
-                    .putLong(KEY_OFFHOOK_START_MS, System.currentTimeMillis())
-                    .apply()
-
                 app.stopService(Intent(app, CallerIdOverlayService::class.java))
-
-                val settings = app.credentialStore.getSettings()
-                val shouldRecord = number.isBlank() || app.repository.shouldRecordAndSyncCall(number, -1)
-                if (shouldRecord) {
-                    CallRecorderAccessibilityService.instance?.startRecording(
-                        audioSource = settings.audioSource,
-                        displayTarget = number.ifBlank { "CRM Call" }
-                    )
-                }
+                null
             }
-
-            TelephonyManager.EXTRA_STATE_IDLE -> {
+            CallStep.ENDED, CallStep.NONE -> {
                 prefs.edit().putLong(KEY_IDLE_MS, System.currentTimeMillis()).apply()
                 app.stopService(Intent(app, CallerIdOverlayService::class.java))
-                var audioPath = CallRecorderAccessibilityService.instance?.stopActiveRecording()
-
-                if (prevState == TelephonyManager.EXTRA_STATE_OFFHOOK ||
-                    prevState == TelephonyManager.EXTRA_STATE_RINGING
-                ) {
-                    val endedAtMs = System.currentTimeMillis()
-                    val callStartMs = prefs.getLong(KEY_CALL_START_MS, endedAtMs - 60_000L)
-                    val activeNumber = prefs.getString(KEY_ACTIVE_NUMBER, "").orEmpty()
-
-                    // Android writes the call-history row a moment after hang-up, and a missed call
-                    // can take longer than an answered one. Poll briefly instead of guessing.
-                    var entry: SystemCallEntry? = null
-                    var foundOnAttempt = 0
-                    for ((index, waitMs) in LOOKUP_WAITS_MS.withIndex()) {
-                        delay(waitMs)
-                        entry = readSystemCallLog(app, callStartMs, activeNumber)
-                        if (entry != null) { foundOnAttempt = index + 1; break }
-                    }
-                    Log.i(TAG, "call history lookup: ${if (entry == null) "NOT FOUND" else "found on attempt $foundOnAttempt, type=${entry.type}, mapped=${entry.direction}"}, prev=$prevState")
-
-                    val settings = app.credentialStore.getSettings()
-                    // The phone's own recorder hears both sides, so it wins over the accessibility audio.
-                    if (settings.oemWatcherEnabled) {
-                        var oemPath: String? = null
-                        for (attempt in 0 until 4) {
-                            oemPath = CallRecorderAccessibilityService.findRecentOemRecording(app, callStartMs, endedAtMs)
-                            if (oemPath != null) break
-                            delay(1500)
-                        }
-                        Log.i(TAG, "OEM recording: ${if (oemPath != null) "found" else "not found"} " +
-                            "(all-files access=${com.example.util.PermissionHelper.hasAllFilesAccess()})")
-                        if (oemPath != null) {
-                            audioPath?.let { java.io.File(it).delete() }
-                            audioPath = oemPath
-                        }
-                    }
-
-                    // Voicemail, blocked and answered-elsewhere rows are not calls. Vendor-specific types are
-                    // real calls and fall through to the direction seen on the phone.
-                    if (entry != null && CallLogPicker.isNotACall(entry.type)) {
-                        audioPath?.let { java.io.File(it).delete() }
-                    } else {
-                        val fallbackNumber = activeNumber
-                        val finalNumber = entry?.number?.takeIf { it.isNotBlank() } ?: fallbackNumber
-
-                        if (finalNumber.isNotBlank()) {
-                            // Without a history row, a call that rang and ended without being answered
-                            // (RINGING straight to IDLE) is a missed call, not a completed one.
-                            val storedDirection = runCatching {
-                                CallDirection.valueOf(
-                                    prefs.getString(KEY_CALL_DIRECTION, CallDirection.OUTGOING.name)
-                                        ?: CallDirection.OUTGOING.name
-                                )
-                            }.getOrDefault(CallDirection.OUTGOING)
-                            val direction = entry?.direction
-                                ?: if (prevState == TelephonyManager.EXTRA_STATE_RINGING) CallDirection.MISSED else storedDirection
-
-                            val startMs = prefs.getLong(KEY_OFFHOOK_START_MS, endedAtMs)
-                            val fallbackDur = if (direction == CallDirection.MISSED) 0
-                            else ((endedAtMs - startMs) / 1000L).toInt().coerceAtLeast(0)
-                            val durationSec = entry?.durationSeconds ?: fallbackDur
-                            val simSlot = entry?.simSlotIndex ?: -1
-
-                            if (app.repository.shouldRecordAndSyncCall(finalNumber, simSlot)) {
-                                val callLogId = app.repository.queueCallLog(
-                                    phoneNumber = finalNumber,
-                                    direction = direction,
-                                    durationSeconds = durationSec,
-                                    timestampMs = entry?.timestampMs ?: endedAtMs,
-                                    localAudioPath = audioPath,
-                                    simSlotIndex = simSlot
-                                )
-                                // A missed call has no conversation to wrap up, so no prompt.
-                                if (direction != CallDirection.MISSED) {
-                                    app.triggerPostCallWrapUp(callLogId)
-                                    postWrapUpNotification(app, callLogId, finalNumber, durationSec)
-                                }
-                            } else {
-                                // Filtered out by privacy / SIM rules: clean up temporary file
-                                audioPath?.let { java.io.File(it).delete() }
-                            }
-                        } else {
-                            audioPath?.let { java.io.File(it).delete() }
-                        }
-                    }
-
-                    prefs.edit()
-                        .remove(KEY_ACTIVE_NUMBER)
-                        .remove(KEY_CALL_DIRECTION)
-                        .remove(KEY_OFFHOOK_START_MS)
-                        .remove(KEY_CALL_START_MS)
-                        .apply()
+                val audioPath = CallRecorderAccessibilityService.instance?.stopActiveRecording()
+                if (step == CallStep.ENDED) {
+                    val call = takeEndedCall(prefs, answered = previous == TelephonyManager.EXTRA_STATE_OFFHOOK);
+                    { logEndedCall(app, call, audioPath) }
+                } else {
+                    audioPath?.let { java.io.File(it).delete() }
+                    null
                 }
             }
         }
+    }
 
-        prefs.edit().putString(KEY_LAST_STATE, state).apply()
+    private suspend fun showCallerCard(app: OneBookApplication, prefs: SharedPreferences, incomingNumber: String?) {
+        // Every ringing call gets a card: who it is from the CRM, or "new number" with a Create lead
+        // button. Some phones give no number while ringing; that case shows "Unknown caller".
+        val ringMs = System.currentTimeMillis()
+        if (incomingNumber.isNullOrBlank()) {
+            // Android often announces the ring twice, first with no number. Wait briefly so a number
+            // that follows is shown instead of "Unknown caller", and skip if the call already ended.
+            kotlinx.coroutines.delay(NUMBER_WAIT_MS)
+            if (CardPolicy.skipBlankRing(
+                    prefs.getLong(KEY_CARD_SHOWN_MS, 0L), prefs.getLong(KEY_CALL_START_MS, 0L),
+                    prefs.getLong(KEY_IDLE_MS, 0L), ringMs
+                )
+            ) return
+        }
+        runCatching {
+            val input = app.repository.callerCardInput(incomingNumber)
+            val allowed = CardPolicy.allowed(
+                known = input.known,
+                excluded = app.repository.isExcludedNumber(incomingNumber.orEmpty()),
+                crmOnly = app.credentialStore.getSettings().privacyFilterMode == com.example.data.local.PrivacyFilterMode.CRM_ONLY
+            )
+            if (!allowed) return@runCatching
+            prefs.edit().putLong(KEY_CARD_SHOWN_MS, ringMs).apply()
+            val card = com.example.callercard.buildCallerCard(input, System.currentTimeMillis())
+            val overlayIntent = Intent(app, CallerIdOverlayService::class.java).apply {
+                putExtra(CallerIdOverlayService.EXTRA_CARD_JSON, card.toJson())
+                putExtra(CallerIdOverlayService.EXTRA_PHONE, incomingNumber.orEmpty())
+                putExtra(CallerIdOverlayService.EXTRA_DOCTYPE, input.docType)
+                putExtra(CallerIdOverlayService.EXTRA_DOCNAME, input.docName)
+            }
+            app.startService(overlayIntent)
+        }
+    }
+
+    private suspend fun startTalking(app: OneBookApplication, prefs: SharedPreferences, incomingNumber: String?, answeredIncoming: Boolean) {
+        val number = incomingNumber?.takeIf { it.isNotBlank() } ?: prefs.getString(KEY_ACTIVE_NUMBER, "").orEmpty()
+        prefs.edit()
+            .putString(KEY_ACTIVE_NUMBER, number)
+            .putString(KEY_CALL_DIRECTION, (if (answeredIncoming) CallDirection.INCOMING else CallDirection.OUTGOING).name)
+            .putLong(KEY_OFFHOOK_START_MS, System.currentTimeMillis())
+            .apply()
+
+        app.stopService(Intent(app, CallerIdOverlayService::class.java))
+
+        val settings = app.credentialStore.getSettings()
+        if (number.isBlank() || app.repository.shouldRecordAndSyncCall(number, -1)) {
+            CallRecorderAccessibilityService.instance?.startRecording(
+                audioSource = settings.audioSource,
+                displayTarget = number.ifBlank { "CRM Call" }
+            )
+        }
+    }
+
+    /** A call that just ended, as seen on the phone. */
+    private data class EndedCall(
+        val number: String,
+        val direction: CallDirection,
+        val answered: Boolean,
+        val startMs: Long,
+        val answeredMs: Long,
+        val endedMs: Long
+    )
+
+    /** Reads the finished call and clears it at once, so a call that follows immediately starts clean. */
+    private fun takeEndedCall(prefs: SharedPreferences, answered: Boolean): EndedCall {
+        val endedMs = System.currentTimeMillis()
+        val call = EndedCall(
+            number = prefs.getString(KEY_ACTIVE_NUMBER, "").orEmpty(),
+            direction = runCatching { CallDirection.valueOf(prefs.getString(KEY_CALL_DIRECTION, null).orEmpty()) }
+                .getOrDefault(CallDirection.OUTGOING),
+            answered = answered,
+            startMs = prefs.getLong(KEY_CALL_START_MS, endedMs - 60_000L),
+            answeredMs = prefs.getLong(KEY_OFFHOOK_START_MS, endedMs),
+            endedMs = endedMs
+        )
+        prefs.edit()
+            .remove(KEY_ACTIVE_NUMBER)
+            .remove(KEY_CALL_DIRECTION)
+            .remove(KEY_OFFHOOK_START_MS)
+            .remove(KEY_CALL_START_MS)
+            .apply()
+        return call
+    }
+
+    private suspend fun logEndedCall(app: OneBookApplication, call: EndedCall, recordedPath: String?) {
+        var audioPath = recordedPath
+        // Android writes the call-history row a moment after hang-up, and a missed call
+        // can take longer than an answered one. Poll briefly instead of guessing.
+        var entry: SystemCallEntry? = null
+        var foundOnAttempt = 0
+        for ((index, waitMs) in LOOKUP_WAITS_MS.withIndex()) {
+            delay(waitMs)
+            entry = readSystemCallLog(app, call.startMs, call.number)
+            if (entry != null) { foundOnAttempt = index + 1; break }
+        }
+        Log.i(TAG, "call history lookup: ${if (entry == null) "NOT FOUND" else "found on attempt $foundOnAttempt, type=${entry.type}, mapped=${entry.direction}"}")
+
+        val settings = app.credentialStore.getSettings()
+        // The phone's own recorder hears both sides, so it wins over the accessibility audio.
+        if (settings.oemWatcherEnabled) {
+            var oemPath: String? = null
+            for (attempt in 0 until 4) {
+                oemPath = CallRecorderAccessibilityService.findRecentOemRecording(app, call.startMs, call.endedMs)
+                if (oemPath != null) break
+                delay(1500)
+            }
+            Log.i(TAG, "OEM recording: ${if (oemPath != null) "found" else "not found"} " +
+                "(all-files access=${com.example.util.PermissionHelper.hasAllFilesAccess()})")
+            if (oemPath != null) {
+                audioPath?.let { java.io.File(it).delete() }
+                audioPath = oemPath
+            }
+        }
+
+        // Voicemail, blocked and answered-elsewhere rows are not calls. Vendor-specific types are
+        // real calls and fall through to the direction seen on the phone.
+        if (entry != null && CallLogPicker.isNotACall(entry.type)) {
+            audioPath?.let { java.io.File(it).delete() }
+        } else {
+            val fallbackNumber = call.number
+            val finalNumber = entry?.number?.takeIf { it.isNotBlank() } ?: fallbackNumber
+
+            if (finalNumber.isNotBlank()) {
+                // Without a history row, a call that rang and ended without being answered
+                // (RINGING straight to IDLE) is a missed call, not a completed one.
+                val direction = entry?.direction
+                    ?: if (!call.answered) CallDirection.MISSED else call.direction
+
+                val fallbackDur = if (direction == CallDirection.MISSED) 0
+                else ((call.endedMs - call.answeredMs) / 1000L).toInt().coerceAtLeast(0)
+                val durationSec = entry?.durationSeconds ?: fallbackDur
+                val simSlot = entry?.simSlotIndex ?: -1
+
+                if (app.repository.shouldRecordAndSyncCall(finalNumber, simSlot)) {
+                    val callLogId = app.repository.queueCallLog(
+                        phoneNumber = finalNumber,
+                        direction = direction,
+                        durationSeconds = durationSec,
+                        timestampMs = entry?.timestampMs ?: call.endedMs,
+                        localAudioPath = audioPath,
+                        simSlotIndex = simSlot
+                    )
+                    // A missed call has no conversation to wrap up, so no prompt.
+                    if (direction != CallDirection.MISSED) {
+                        app.triggerPostCallWrapUp(callLogId)
+                        postWrapUpNotification(app, callLogId, finalNumber, durationSec)
+                    }
+                } else {
+                    // Filtered out by privacy / SIM rules: clean up temporary file
+                    audioPath?.let { java.io.File(it).delete() }
+                }
+            } else {
+                audioPath?.let { java.io.File(it).delete() }
+            }
+        }
     }
 
     /** [direction] is null for a call type the app deliberately does not log. */
@@ -250,7 +280,7 @@ class CallStateReceiver : BroadcastReceiver() {
         val simSlotIndex: Int
     )
 
-    private fun markCallStart(prefs: android.content.SharedPreferences, prevState: String?) {
+    private fun markCallStart(prefs: SharedPreferences, prevState: String?) {
         // The first transition out of IDLE is when the call began (ringing or dialling).
         if (prevState == null || prevState == TelephonyManager.EXTRA_STATE_IDLE) {
             prefs.edit().putLong(KEY_CALL_START_MS, System.currentTimeMillis()).apply()
@@ -365,6 +395,9 @@ class CallStateReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        /** One phone-state change at a time, first come first served. */
+        private val order = Mutex()
+
         private const val PREFS_NAME = "onebook_call_tracker"
         private const val KEY_LAST_STATE = "last_state"
         private const val KEY_ACTIVE_NUMBER = "active_number"

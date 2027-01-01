@@ -91,6 +91,10 @@ class TranscriptQueue(
         deleteExpired()
         var allSent = true
         for (transcript in dao.ready()) {
+            if (!textFitsCall(transcript)) {
+                remove(transcript)
+                continue
+            }
             val record = recordFor(transcript) ?: continue
             dao.addAttempt(transcript.callLogId)
             val error = post(record, transcriptNote(transcript), transcript.attempts > 0)
@@ -102,6 +106,12 @@ class TranscriptQueue(
             }
         }
         allSent
+    }
+
+    /** Up to 1.3.0 a recording could hold an hour of something else. Nobody says that many words in a short call. */
+    private fun textFitsCall(transcript: CallTranscriptEntity): Boolean {
+        val words = decodeLines(transcript.lines).sumOf { it.text.split(' ').size }
+        return words <= 60 + transcript.durationSeconds * 6
     }
 
     /** Forgets everything not yet sent. */
