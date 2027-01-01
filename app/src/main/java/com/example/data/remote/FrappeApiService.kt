@@ -45,6 +45,9 @@ interface FrappeApiService {
         @Body payload: Map<String, @JvmSuppressWildcards Any?>
     ): Response<FrappeDocEnvelope>
 
+    @GET("api/resource/{doctype}/{name}")
+    suspend fun getResource(@Path("doctype") doctype: String, @Path("name") name: String): Response<FrappeDocEnvelope>
+
     @PUT("api/resource/{doctype}/{name}")
     suspend fun updateResource(
         @Path("doctype") doctype: String,

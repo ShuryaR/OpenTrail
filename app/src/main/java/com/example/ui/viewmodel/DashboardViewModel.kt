@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.dashboard.AgentStats
 import com.example.dashboard.DashboardData
 import com.example.dashboard.DashboardPeriod
+import com.example.dashboard.LastDashboard
 import com.example.dashboard.buildDashboardView
 import com.example.data.repository.CrmRepository
 import com.example.data.repository.RepoResult
@@ -65,6 +66,7 @@ class DashboardViewModel(private val repository: CrmRepository) : ViewModel() {
             _state.update { it.copy(loading = true, error = null) }
             val session = repository.credentialStore.getAuthSession()
             me = session.loggedInUser.trim()
+            showLast()
             val goal = repository.credentialStore.settingsFlow.first().dailyCallGoal
             val manager = repository.fetchIsManager()
             val since = System.currentTimeMillis() - HISTORY_MS
@@ -78,6 +80,7 @@ class DashboardViewModel(private val repository: CrmRepository) : ViewModel() {
             when (result) {
                 is RepoResult.Success -> {
                     data = result.data
+                    repository.lastDashboard = LastDashboard(me, manager, result.data)
                     _state.update {
                         it.copy(
                             isManager = manager,
@@ -91,10 +94,24 @@ class DashboardViewModel(private val repository: CrmRepository) : ViewModel() {
                     recompute()
                 }
                 is RepoResult.Error -> _state.update {
-                    it.copy(isManager = manager, dailyGoal = goal, loading = false, error = result.message)
+                    it.copy(
+                        // A failed load cannot tell who is a manager, so keep what the last good one said.
+                        isManager = manager || (data != null && it.isManager),
+                        dailyGoal = goal,
+                        loading = false,
+                        error = if (data == null) result.message else "${result.message} Showing the last numbers loaded."
+                    )
                 }
             }
         }
+    }
+
+    /** Fills an empty screen with this user's last numbers while new ones load. */
+    private fun showLast() {
+        val last = repository.lastDashboard?.takeIf { data == null && it.user == me } ?: return
+        data = last.data
+        _state.update { it.copy(isManager = last.isManager, lastUpdatedMs = last.data.loadedAtMs) }
+        recompute()
     }
 
     private fun recompute() {

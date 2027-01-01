@@ -101,7 +101,8 @@ class CallRecorderAccessibilityService : AccessibilityService() {
                 setAudioSource(source)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioEncodingBitRate(96_000)
+                // Plenty for a phone call, and an hour stays under the CRM's 25 MB limit.
+                setAudioEncodingBitRate(48_000)
                 setAudioSamplingRate(44_100)
                 setOutputFile(outputFile.absolutePath)
                 prepare()

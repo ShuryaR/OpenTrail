@@ -13,14 +13,15 @@ It needs a 64-bit phone. Other phones show a message instead of the switch.
 
 1. The call ends. The recording uploads and the call is logged exactly as before; transcription never delays this.
 2. The phone keeps its own copy of the recording and transcribes it in the background, also when offline. It pauses while the battery is low.
-3. A note titled `Call transcript, <date and time>` is added to the lead or deal, with **Speaker A** and **Speaker B** labels. The rep's wrap-up note is separate and is never changed.
+3. A note titled `Call transcript, <date and time>` is added to the lead or deal, with **Speaker A** and **Speaker B** labels. The rep's wrap-up note on a lead or deal is separate and is never changed.
 4. The phone deletes its copy of the audio after transcribing, and the text once the note is in the CRM.
 
 | Case | Result |
 | --- | --- |
 | Call shorter than 10 seconds, or nobody speaks | No note |
-| Number has no lead or deal | The transcript stays on the phone and is sent if a lead appears within 30 days, then deleted |
-| Number matches only a Contact | Treated the same, because Frappe CRM shows notes on leads and deals only |
+| Number has no lead or deal | The transcript goes on the CRM call log itself, below the rep's own note if there is one |
+| Call not in the CRM yet | The transcript stays on the phone up to 30 days, then is deleted |
+| Number matches only a Contact | Also goes on the call log, because Frappe CRM shows notes on leads and deals only |
 | Phone restarts or Android stops the work | It carries on from the last finished part |
 | A recording fails three times | Given up on; the count and reason show in Settings |
 
@@ -30,7 +31,7 @@ It needs a 64-bit phone. Other phones show a message instead of the switch.
 - The model was trained on Tamil-English phone calls. Other languages will be poor.
 - Labels mark where the voice changes. They do not know who the rep is, and can swap.
 - If the recording holds only the rep's side, so does the transcript. See the [Device Setup Guide](device-setup-oem-guide.md).
-- Anyone who can read the lead's notes can read the transcript. The CRM user needs **Create** permission on `FCRM Note`.
+- Anyone who can read the lead's notes, or the call log, can read the transcript. To keep personal calls out, block the number or set the privacy filter to CRM contacts only. The CRM user needs **Create** permission on `FCRM Note`.
 
 ## For developers
 

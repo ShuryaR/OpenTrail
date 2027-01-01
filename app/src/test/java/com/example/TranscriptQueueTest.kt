@@ -95,6 +95,13 @@ class TranscriptQueueTest {
 
     private suspend fun addReady() { queue.add(call()); queue.transcribeWaiting { _, _, _, _ -> words } }
 
+    @Test fun anHourOfWordsIsNotPostedOnAShortCall() = runBlocking<Unit> {
+        queue.add(call(seconds = 11))
+        queue.transcribeWaiting { _, _, _, _ -> listOf(TranscriptLine(0, 0, "word ".repeat(2_000).trim())) }
+        assertTrue(queue.postReady(lead) { _, _, _ -> error("must not be sent") })
+        assertTrue(dao.all().isEmpty())
+    }
+
     @Test fun sentTranscriptIsForgotten() = runBlocking<Unit> {
         addReady()
         val sent = mutableListOf<TranscriptNote>()

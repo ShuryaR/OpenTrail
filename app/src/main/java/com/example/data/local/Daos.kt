@@ -163,6 +163,9 @@ interface CallLogDao {
     @Query("UPDATE call_logs SET syncStatus = 'SYNCING', syncError = NULL WHERE id = :id")
     suspend fun markUploading(id: Long)
 
+    @Query("UPDATE call_logs SET localAudioPath = :path WHERE id = :id")
+    suspend fun setLocalAudio(id: Long, path: String)
+
     @Query("UPDATE call_logs SET syncStatus = 'FAILED', syncError = :error, retryCount = retryCount + 1 WHERE id = :id")
     suspend fun markUploadFailed(id: Long, error: String)
 

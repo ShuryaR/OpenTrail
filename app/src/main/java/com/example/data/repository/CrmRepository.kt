@@ -36,6 +36,15 @@ import com.example.data.remote.dbl
 import com.example.data.remote.extractFrappeError
 import com.example.data.remote.integer
 import com.example.data.remote.str
+import com.example.data.remote.readProblem
+import com.example.data.remote.readWithRetry
+import com.example.dashboard.LastDashboard
+import com.example.recording.MAX_UPLOAD_BYTES
+import com.example.recording.RecordingShrinker
+import com.example.recording.recordingFitsCall
+import com.example.recording.recordingSeconds
+import com.example.transcribe.CallLogNotes
+import com.example.transcribe.crmCallId
 import com.example.transcribe.CallTranscriptEntity
 import com.example.transcribe.CallTranscription
 import com.example.transcribe.CrmRecordRef
@@ -55,6 +64,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -460,6 +470,15 @@ class CrmRepository(
         }
     }
 
+    /**
+     * For the background sync. Leads are read too once an hour: a transcript finds its lead in the copy on this phone,
+     * and used to wait until the rep refreshed by hand.
+     */
+    suspend fun refreshInBackground(): Boolean {
+        val age = System.currentTimeMillis() - credentialStore.getSettings().lastSyncEpochMs
+        return if (age > LEADS_MAX_AGE_MS) refreshAllPipeline() is RepoResult.Success else refreshTasks()
+    }
+
     /** Reads only the rep's tasks, so a follow-up added in the CRM rings without the app being opened. */
     suspend fun refreshTasks(): Boolean = withContext(Dispatchers.IO) {
         val session = credentialStore.getAuthSession()
@@ -626,13 +645,15 @@ class CrmRepository(
     ): Long {
         val normalized = PhoneNormalizer.normalize(phoneNumber)
         val match = matchPhoneToCrm(phoneNumber)
+        val audioSeconds = localAudioPath?.let { recordingSeconds(File(it)) }
+        val ownRecording = localAudioPath?.takeIf { audioSeconds == null || recordingFitsCall(audioSeconds, durationSeconds) }
         val entity = CallLogEntity(
             phoneNumber = phoneNumber,
             normalizedPhone = normalized,
             direction = direction.name,
             durationSeconds = durationSeconds,
             timestampMs = timestampMs,
-            localAudioPath = localAudioPath,
+            localAudioPath = ownRecording,
             referenceDoctype = match?.doctype,
             referenceDocname = match?.docname,
             matchedName = match?.displayName,
@@ -679,18 +700,21 @@ class CrmRepository(
         enqueueSyncWorker()
     }
 
-    /** Adds finished transcripts to their leads and deals as notes. False if any must be tried again. */
+    /** Adds finished transcripts to the CRM as notes. False if any must be tried again. */
     suspend fun postTranscripts(): Boolean = withContext(Dispatchers.IO) {
         val session = credentialStore.getAuthSession()
         if (!session.isAuthenticated) return@withContext true
-        transcription.queue.postReady(::recordForTranscript) { record, note, mayExist ->
-            runCatching { postTranscriptNote(ensureCsrfService(session).second, record, note, mayExist) }
-                .getOrElse { it.localizedMessage ?: "Could not reach the CRM" }
+        val callNotes = CallLogNotes { ensureCsrfService(session).second }
+        transcription.queue.postReady({ leadOrDealFor(it) ?: callNotes.recordFor(it) }) { record, note, mayExist ->
+            runCatching {
+                if (record.doctype == CallLogNotes.DOCTYPE) callNotes.post(record, note)
+                else postTranscriptNote(ensureCsrfService(session).second, record, note, mayExist)
+            }.getOrElse { it.localizedMessage ?: "Could not reach the CRM" }
         }
     }
 
     /** The lead or deal a transcript goes on; null while the number belongs to neither. Contacts hold no notes. */
-    private suspend fun recordForTranscript(transcript: CallTranscriptEntity): CrmRecordRef? {
+    private suspend fun leadOrDealFor(transcript: CallTranscriptEntity): CrmRecordRef? {
         val doctype = transcript.referenceDoctype
         val docname = transcript.referenceDocname
         if (doctype in NOTE_PARENTS && !docname.isNullOrBlank()) return CrmRecordRef(doctype!!, docname)
@@ -907,7 +931,7 @@ class CrmRepository(
         item: CallLogEntity
     ): Result<Unit> = runCatching {
         var uploadedFileUrl: String? = item.remoteAudioUrl
-        val localFile = item.localAudioPath?.let { File(it) }
+        val localFile = if (uploadedFileUrl.isNullOrBlank()) recordingToUpload(item) else item.localAudioPath?.let { File(it) }
 
         // Step 1: Upload .m4a recording as Private File (is_private = 1)
         // Uses Home root (never a nonexistent subfolder) and falls back to unattached upload if parent doc rejects attach.
@@ -928,7 +952,7 @@ class CrmRepository(
             }
 
             var uploadResp = service.uploadPrivateFile(primaryParts)
-            if (!uploadResp.isSuccessful && hasRef) {
+            if (!uploadResp.isSuccessful && uploadResp.code() != 413 && hasRef) {
                 // Retry standalone private upload if parent doctype/docname denied attachment
                 val retryFilePart = MultipartBody.Part.createFormData("file", localFile.name, reqFile)
                 val retryPrivatePart = MultipartBody.Part.createFormData("is_private", "1")
@@ -970,7 +994,7 @@ class CrmRepository(
         val dtFormatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val startTimeStr = dtFormatter.format(Date(item.timestampMs))
         val endTimeStr = dtFormatter.format(Date(item.timestampMs + (item.durationSeconds * 1000L)))
-        val callUniqueId = "onebook-${item.id}-${item.timestampMs}"
+        val callUniqueId = crmCallId(item.id, item.timestampMs)
 
         // NOTE: Frappe requires `from`/`to` and validates them as Phone Numbers, so never put the
         // rep's email/name in them (HTTP 417). The rep is identified via `caller`/`receiver`.
@@ -1110,6 +1134,29 @@ class CrmRepository(
         if (localFile != null && localFile.exists()) {
             runCatching { localFile.delete() }
         }
+    }
+
+    /** True when the next upload pass has a recording to shrink, which takes minutes. */
+    suspend fun hasRecordingToShrink(): Boolean = callLogDao.getUploadQueue().any { item ->
+        val file = item.localAudioPath?.let { File(it) }
+        item.remoteAudioUrl.isNullOrBlank() && file != null && file.length() > MAX_UPLOAD_BYTES &&
+            recordingFitsCall(recordingSeconds(file) ?: 0, item.durationSeconds)
+    }
+
+    /**
+     * The file to upload for a call, made small enough for the CRM. Null when there is none, or when it is far longer
+     * than the call: versions up to 1.3.0 could leave the microphone on between calls. Such a file stays on the phone.
+     */
+    private suspend fun recordingToUpload(item: CallLogEntity): File? {
+        val file = item.localAudioPath?.let { File(it) }?.takeIf { it.length() > 0L } ?: return null
+        val seconds = recordingSeconds(file)
+        if (seconds != null && !recordingFitsCall(seconds, item.durationSeconds)) return null
+        if (file.length() <= MAX_UPLOAD_BYTES) return file
+        _syncStage.value = "Shrinking a long recording…"
+        val small = RecordingShrinker.shrink(file, context.cacheDir)
+        callLogDao.setLocalAudio(item.id, small.absolutePath)
+        file.delete()
+        return small
     }
 
     /**
@@ -1438,7 +1485,8 @@ class CrmRepository(
         if (!session.isAuthenticated) return@withContext false
         runCatching {
             // The CRM has no get_roles method; a user can read their own User document, which lists roles.
-            val resp = FrappeClientFactory.createService(session).getUser(session.loggedInUser.trim())
+            val service = FrappeClientFactory.createService(session)
+            val resp = readWithRetry { service.getUser(session.loggedInUser.trim()) }
             resp.isSuccessful && isManagerRole(rolesFromUserDoc(resp.body()?.data.orEmpty()))
         }.getOrDefault(false)
     }
@@ -1453,14 +1501,29 @@ class CrmRepository(
         fields: String,
         filters: String?,
         fallbackDoctype: String? = null,
-        maxRows: Int = DASHBOARD_MAX_ROWS
+        maxRows: Int = DASHBOARD_MAX_ROWS,
+        onFailure: (code: Int?) -> Unit = {}
     ): com.example.data.remote.PagedRows? {
         suspend fun read(dt: String) = com.example.data.remote.fetchAllPages(PAGE_SIZE, maxRows) { start, limit ->
-            val resp = service.listResources(dt, fields = fields, limit = limit, start = start, orderBy = "creation desc", filters = filters)
-            if (resp.isSuccessful) resp.body()?.data.orEmpty() else null
+            val resp = try {
+                readWithRetry { service.listResources(dt, fields = fields, limit = limit, start = start, orderBy = "creation desc", filters = filters) }
+            } catch (e: IOException) {
+                null
+            }
+            if (resp?.isSuccessful == true) {
+                resp.body()?.data.orEmpty()
+            } else {
+                android.util.Log.w("CrmRepository", "$dt list failed at row $start: HTTP ${resp?.code() ?: "no answer"}")
+                onFailure(resp?.code())
+                null
+            }
         }
         return read(doctype) ?: fallbackDoctype?.let { read(it) }
     }
+
+    /** The last dashboard loaded, so a failed refresh or reopening the screen does not leave it empty. Memory only. */
+    @Volatile
+    var lastDashboard: LastDashboard? = null
 
     /**
      * Calls, leads and deals created since [sinceMs] for the dashboard. With [teamWide] false only the
@@ -1484,12 +1547,16 @@ class CrmRepository(
                     fun ownerFilters(vararg fields: String): List<String?> =
                         if (teamWide) listOf(dashboardFilters("creation", since))
                         else fields.map { dashboardFilters("creation", since, it, me) }
-                    suspend fun readAll(doctype: String, fields: String, filterList: List<String?>, fallback: String? = null) =
-                        filterList.map { f -> async { listAllPagedResult(service, doctype, fields, f, fallback) } }
+                    suspend fun readAll(
+                        doctype: String, fields: String, filterList: List<String?>, fallback: String? = null, onFailure: (Int?) -> Unit = {}
+                    ) = filterList.map { f -> async { listAllPagedResult(service, doctype, fields, f, fallback, onFailure = onFailure) } }
                             .map { it.await() }
 
                     val callFields = "[\"name\",\"id\",\"type\",\"status\",\"duration\",\"caller\",\"receiver\",\"owner\",\"note\",\"start_time\",\"creation\",\"from\",\"to\",\"reference_docname\"]"
-                    val calls = async { readAll("CRM Call Log", callFields, ownerFilters("caller", "receiver", "owner")) }
+                    val callFailure = java.util.concurrent.atomic.AtomicReference<Int?>(null)
+                    val calls = async {
+                        readAll("CRM Call Log", callFields, ownerFilters("caller", "receiver", "owner")) { callFailure.set(it) }
+                    }
                     val leads = async { readAll("CRM Lead", "[\"name\",\"lead_owner\",\"owner\",\"creation\",\"source\",\"status\"]", ownerFilters("lead_owner", "owner"), "Lead") }
                     val deals = async { readAll("CRM Deal", "[\"name\",\"deal_owner\",\"owner\",\"creation\"]", ownerFilters("deal_owner", "owner"), "Opportunity") }
                     val notes = async {
@@ -1505,7 +1572,9 @@ class CrmRepository(
                     }
 
                     val callResults = calls.await()
-                    if (callResults.any { it == null }) return@coroutineScope RepoResult.Error("Could not load call logs.")
+                    if (callResults.all { it == null }) {
+                        return@coroutineScope RepoResult.Error(readProblem("call logs", callFailure.get()))
+                    }
                     val leadResults = leads.await()
                     val dealResults = deals.await()
                     val noteResult = notes.await()
@@ -1527,7 +1596,7 @@ class CrmRepository(
                             contactKey = com.example.dashboard.contactKeyOf(item.phoneNumber, item.referenceDocname)
                         )
                     }
-                    val partial = callResults.any { it?.truncated == true } ||
+                    val partial = callResults.any { it == null || it.truncated } ||
                         leadResults.any { it == null || it.truncated } ||
                         dealResults.any { it == null || it.truncated } ||
                         noteResult == null || noteResult.truncated
@@ -1550,11 +1619,13 @@ class CrmRepository(
         }
 
     fun schedulePeriodicSync() {
+        // Up to 1.3.0 these could be waiting hours for their next try, holding back everything behind them.
+        listOf("onebook_call_sync", "onebook_call_sync_periodic").forEach { WorkManager.getInstance(context).cancelUniqueWork(it) }
         val request = androidx.work.PeriodicWorkRequestBuilder<CallSyncWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            "onebook_call_sync_periodic",
+            PERIODIC_SYNC_WORK,
             androidx.work.ExistingPeriodicWorkPolicy.KEEP,
             request
         )
@@ -1571,7 +1642,7 @@ class CrmRepository(
             .build()
 
         WorkManager.getInstance(context).enqueueUniqueWork(
-            "onebook_call_sync",
+            SYNC_WORK,
             ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
@@ -1594,6 +1665,9 @@ class CrmRepository(
     }
 
     companion object {
+        private const val SYNC_WORK = "onebook_sync"
+        private const val PERIODIC_SYNC_WORK = "onebook_sync_periodic"
+        private const val LEADS_MAX_AGE_MS = 60 * 60_000L
         private val NOTE_FALLBACK_CODES = setOf(403, 404)
 
         /** Records whose CRM page shows notes. */
